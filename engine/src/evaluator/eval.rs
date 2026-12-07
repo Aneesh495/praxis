@@ -207,14 +207,30 @@ impl Evaluator {
                 let eval_scope = if *is_rec { scope.child() } else { scope.clone() };
                 let mut map = BTreeMap::new();
 
-                for entry in entries {
+                // As in Nix, static keys are bound first and dynamic keys
+                // after them: in a rec set `${a}` can refer to a static
+                // attribute `a`, but dynamic attributes are not themselves
+                // in scope.
+                let is_static = |e: &&AttrEntry| e.path.iter().all(|n| matches!(n, AttrName::Static(_)));
+                for entry in entries.iter().filter(is_static) {
+                    let path = self.attr_path(&entry.path, scope, false)?.unwrap_or_default();
                     let thunk = Value::thunk(entry.value.clone(), eval_scope.clone());
-                    insert_attr_path(&mut map, &entry.path, thunk)?;
+                    insert_attr_path(&mut map, &path, thunk)?;
                 }
                 if *is_rec {
                     for (key, value) in &map {
                         eval_scope.insert(key.clone(), value.clone());
                     }
+                }
+                for entry in entries.iter().filter(|e| !is_static(e)) {
+                    // A dynamic key that evaluates to null drops the
+                    // attribute ({ ${null} = 1; } is { }).
+                    let path = match self.attr_path(&entry.path, &eval_scope, true)? {
+                        Some(path) => path,
+                        None => continue,
+                    };
+                    let thunk = Value::thunk(entry.value.clone(), eval_scope.clone());
+                    insert_attr_path(&mut map, &path, thunk)?;
                 }
 
                 Ok(Value::Attrs(map))
@@ -224,8 +240,14 @@ impl Evaluator {
                 let let_scope = scope.child();
                 let mut map = BTreeMap::new();
                 for entry in bindings {
+                    // Nix accepts `${"a"}` in let but not names that depend
+                    // on variables.
+                    if entry.path.iter().any(|n| matches!(n, AttrName::Dynamic(e) if !is_constant(e))) {
+                        return Err("dynamic attributes are not allowed in let".to_string());
+                    }
+                    let path = self.attr_path(&entry.path, scope, false)?.unwrap_or_default();
                     let thunk = Value::thunk(entry.value.clone(), let_scope.clone());
-                    insert_attr_path(&mut map, &entry.path, thunk)?;
+                    insert_attr_path(&mut map, &path, thunk)?;
                 }
                 for (key, value) in map {
                     let_scope.insert(key, value);
@@ -348,7 +370,8 @@ impl Evaluator {
                 default,
             } => {
                 let mut current = self.force(&self.eval(expr, scope)?)?;
-                for segment in attr_path {
+                for name in attr_path {
+                    let segment = &self.attr_name(name, scope, false)?.unwrap_or_default();
                     match current {
                         Value::Attrs(attrs) => {
                             if let Some(val) = attrs.get(segment) {
@@ -394,7 +417,8 @@ impl Evaluator {
 
             Expr::HasAttr { expr, path } => {
                 let mut current = self.force(&self.eval(expr, scope)?)?;
-                for segment in path {
+                for name in path {
+                    let segment = &self.attr_name(name, scope, false)?.unwrap_or_default();
                     let next = match &current {
                         Value::Attrs(attrs) => match attrs.get(segment) {
                             Some(val) => self.force(val)?,
@@ -416,6 +440,34 @@ impl Evaluator {
                 }
             }
         }
+    }
+
+    /// Resolves one attribute-path segment. A dynamic name (`${e}` or
+    /// `"x${e}"`) is evaluated in `scope` and must be a string; `null` gives
+    /// None, which only set keys accept (`allow_null`).
+    fn attr_name(&self, name: &AttrName, scope: &Scope, allow_null: bool) -> Result<Option<String>, String> {
+        match name {
+            AttrName::Static(s) => Ok(Some(s.clone())),
+            AttrName::Dynamic(e) => match self.force(&self.eval(e, scope)?)? {
+                Value::Str(s) => Ok(Some(s)),
+                Value::Null if allow_null => Ok(None),
+                other => Err(format!(
+                    "dynamic attribute name must be a string, found {}",
+                    other.type_of()
+                )),
+            },
+        }
+    }
+
+    fn attr_path(&self, path: &[AttrName], scope: &Scope, allow_null: bool) -> Result<Option<Vec<String>>, String> {
+        let mut out = Vec::with_capacity(path.len());
+        for name in path {
+            match self.attr_name(name, scope, allow_null)? {
+                Some(s) => out.push(s),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(out))
     }
 
     fn values_equal(&self, a: &Value, b: &Value) -> Result<bool, String> {
@@ -447,5 +499,15 @@ fn insert_attr_path(
     match nested {
         Value::Attrs(inner) => insert_attr_path(inner, rest, value),
         _ => Err(format!("Attribute '{}' already defined", first)),
+    }
+}
+
+/// True for expressions built only from literals (e.g. `"a"` or the
+/// desugared `"" + "a"`), whose value cannot depend on the scope.
+fn is_constant(expr: &Expr) -> bool {
+    match expr {
+        Expr::Lit(_) => true,
+        Expr::BinOp { left, right, .. } => is_constant(left) && is_constant(right),
+        _ => false,
     }
 }
