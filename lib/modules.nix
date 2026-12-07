@@ -218,10 +218,16 @@ rec {
                   # Validate against type contract
                   isValid = opt.type.check resolvedValue;
                 in
-                if !isValid then
-                  throw "Praxis: option '${locStr}' value does not satisfy type contract '${opt.type.name}'"
-                else
-                  { name = key; value = resolvedValue; }
+                # Keep the type check inside the value so listToAttrs can learn the
+                # attribute names without forcing values that refer back to config.
+                {
+                  name = key;
+                  value =
+                    if !isValid then
+                      throw "Praxis: option '${locStr}' value does not satisfy type contract '${opt.type.name}'"
+                    else
+                      resolvedValue;
+                }
               else
                 # Intermediate tree node: recurse
                 let
@@ -248,7 +254,7 @@ rec {
             else
               true;
         in
-        assertCheck seq {
+        builtins.seq assertCheck {
           config = resolvedConfig;
           options = collectedOptions;
           warnings = collectedWarnings;
@@ -256,7 +262,8 @@ rec {
         };
 
       # Instantiate fixed point
-      evaluated = builtins.genericClosure or fix (fixpoint);
+      # Instantiate the fixed point (config refers back to itself lazily).
+      evaluated = let result = fixpoint result; in result;
     in
     evaluated;
 }
