@@ -2,7 +2,7 @@
 // Evaluator: Lazy Nix Evaluator with Call-By-Need Semantics and Cycle Detection
 
 use std::collections::BTreeMap;
-use super::builtins::{call_builtin, make_builtins_set};
+use super::builtins::{self, call_builtin, make_builtins_set};
 use super::scope::Scope;
 use super::value::{ThunkState, Value};
 use crate::nix_ast::ast::*;
@@ -390,41 +390,7 @@ impl Evaluator {
     }
 
     fn values_equal(&self, a: &Value, b: &Value) -> Result<bool, String> {
-        let fa = self.force(a)?;
-        let fb = self.force(b)?;
-        match (fa, fb) {
-            (Value::Null, Value::Null) => Ok(true),
-            (Value::Bool(x), Value::Bool(y)) => Ok(x == y),
-            (Value::Int(x), Value::Int(y)) => Ok(x == y),
-            (Value::Str(x), Value::Str(y)) => Ok(x == y),
-            (Value::List(x), Value::List(y)) => {
-                if x.len() != y.len() {
-                    return Ok(false);
-                }
-                for (ix, iy) in x.iter().zip(y.iter()) {
-                    if !self.values_equal(ix, iy)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
-            (Value::Attrs(x), Value::Attrs(y)) => {
-                if x.len() != y.len() {
-                    return Ok(false);
-                }
-                for (k, vx) in &x {
-                    if let Some(vy) = y.get(k) {
-                        if !self.values_equal(vx, vy)? {
-                            return Ok(false);
-                        }
-                    } else {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
-            _ => Ok(false),
-        }
+        builtins::values_equal(a, b, &|v: &Value| self.force(v))
     }
 }
 
