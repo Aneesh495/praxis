@@ -147,3 +147,27 @@ fn test_eval_select_or_default() {
     let src = "let v = { a = false; }; in (v.a or true) || false";
     assert_eq!(eval_str(src), "false");
 }
+
+// Regression: the right-hand side of `?` was evaluated as an expression, so
+// `{ a = 1; } ? a` failed with "Undefined variable: 'a'". It is an attribute
+// path, as in Nix.
+#[test]
+fn test_eval_has_attr_operator() {
+    let cases = [
+        ("{ a = 1; } ? a", true),
+        ("{ a = 1; } ? b", false),
+        ("{ a = 1; } ? \"a\"", true),
+        ("{ a.b = 1; } ? a.b", true),
+        ("{ a.b = 1; } ? a.c", false),
+        ("{ a = 1; } ? a.b", false),
+        ("5 ? a", false),
+        ("let a = \"b\"; s = { b = 1; }; in s ? a", false),
+        ("let s = { x = 1; }; in s ? x && !(s ? y)", true),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(Value::Bool(b)) => assert_eq!(b, expected, "{}", src),
+            other => panic!("{}: expected bool, got {:?}", src, other.map(|v| v.to_string_repr())),
+        }
+    }
+}
