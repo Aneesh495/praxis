@@ -230,6 +230,8 @@ $ praxis lint flake.nix
 # Output: Clean: 0 lint warnings in flake.nix
 ```
 
+`praxis lint` exits 0 when the file is clean and 1 when it reports warnings (or fails to parse), so it can gate scripts and CI.
+
 ### 5. Topology DAG Visualizer
 Render a dependency tree visualization of infrastructure services:
 
