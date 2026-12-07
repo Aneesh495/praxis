@@ -348,6 +348,7 @@ impl Parser {
             self.peek(),
             Token::Ident(_)
                 | Token::Int(_)
+                | Token::Float(_)
                 | Token::Str(_)
                 | Token::InterpStr(_)
                 | Token::Bool(_)
@@ -401,6 +402,10 @@ impl Parser {
     fn parse_primary(&mut self) -> Result<Expr, String> {
         let tok = self.peek().clone();
         match tok {
+            Token::Float(f) => {
+                self.advance();
+                Ok(Expr::Lit(Literal::Float(f)))
+            }
             Token::Int(n) => {
                 self.advance();
                 Ok(Expr::Lit(Literal::Int(n)))

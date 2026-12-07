@@ -51,6 +51,8 @@ pub fn values_equal(a: &Value, b: &Value, force: Force) -> Result<bool, String> 
         (Value::Null, Value::Null) => Ok(true),
         (Value::Bool(x), Value::Bool(y)) => Ok(x == y),
         (Value::Int(x), Value::Int(y)) => Ok(x == y),
+        (Value::Float(x), Value::Float(y)) => Ok(x == y),
+        (Value::Int(x), Value::Float(y)) | (Value::Float(y), Value::Int(x)) => Ok(x as f64 == y),
         (Value::Str(x), Value::Str(y)) => Ok(x == y),
         (Value::List(x), Value::List(y)) => {
             if x.len() != y.len() {
@@ -106,6 +108,8 @@ fn coerce_to_string(val: &Value, force: Force) -> Result<String, String> {
     match force(val)? {
         Value::Str(s) => Ok(s),
         Value::Int(n) => Ok(n.to_string()),
+        // Nix uses std::to_string here: six decimals.
+        Value::Float(f) => Ok(format!("{:.6}", f)),
         Value::Bool(true) => Ok("1".to_string()),
         Value::Bool(false) | Value::Null => Ok(String::new()),
         Value::List(items) => {
@@ -547,6 +551,7 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
         "isAttrs" => Ok(Value::Bool(matches!(args.first(), Some(Value::Attrs(_))))),
         "isList" => Ok(Value::Bool(matches!(args.first(), Some(Value::List(_))))),
         "isString" => Ok(Value::Bool(matches!(args.first(), Some(Value::Str(_))))),
+        "isFloat" => Ok(Value::Bool(matches!(args.first(), Some(Value::Float(_))))),
         "isInt" => Ok(Value::Bool(matches!(args.first(), Some(Value::Int(_))))),
         "isBool" => Ok(Value::Bool(matches!(args.first(), Some(Value::Bool(_))))),
         "isFunction" => Ok(Value::Bool(matches!(args.first(), Some(Value::Lambda { .. }) | Some(Value::Builtin { .. })))),
@@ -628,7 +633,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "any", "concatMap", "elem", "concatLists", "sort",
         "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
         "isNull", "throw", "abort", "baseNameOf", "dirOf",
-        "seq", "deepSeq", "tryEval", "match",
+        "seq", "deepSeq", "tryEval", "match", "isFloat",
     ];
     for b in builtins {
         map.insert(
@@ -661,6 +666,7 @@ fn to_json(val: &Value, force: Force, out: &mut String) -> Result<(), String> {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if b { "true" } else { "false" }),
         Value::Int(n) => out.push_str(&n.to_string()),
+        Value::Float(f) => out.push_str(&json_float(f)?),
         Value::Str(s) => json_escape(&s, out),
         Value::List(items) => {
             out.push('[');
@@ -691,6 +697,26 @@ fn to_json(val: &Value, force: Force, out: &mut String) -> Result<(), String> {
         Value::Thunk(_) => unreachable!("force() never returns a thunk"),
     }
     Ok(())
+}
+
+/// JSON number for a float: shortest representation that round-trips, with
+/// ".0" kept on whole numbers (9.8, 1.0, 0.1, 1e+20), as Nix writes them.
+fn json_float(f: f64) -> Result<String, String> {
+    if !f.is_finite() {
+        return Err(format!("builtins.toJSON: cannot convert {} to JSON", f));
+    }
+    let s = format!("{:?}", f);
+    // Exponents are written with a sign and at least two digits (1e+20, 1.5e-07).
+    Ok(match s.split_once('e') {
+        Some((mantissa, exp)) => {
+            let (sign, digits) = match exp.strip_prefix('-') {
+                Some(d) => ('-', d),
+                None => ('+', exp),
+            };
+            format!("{}e{}{:0>2}", mantissa, sign, digits)
+        }
+        None => s,
+    })
 }
 
 fn json_escape(s: &str, out: &mut String) {

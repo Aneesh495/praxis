@@ -208,6 +208,7 @@ impl Evaluator {
         match expr {
             Expr::Lit(lit) => Ok(match lit {
                 Literal::Int(n) => Value::Int(*n),
+                Literal::Float(f) => Value::Float(*f),
                 Literal::Str(s) => Value::Str(s.clone()),
                 Literal::Bool(b) => Value::Bool(*b),
                 Literal::Null => Value::Null,
@@ -342,14 +343,26 @@ impl Evaluator {
                     BinaryOp::Add => match (l_val, r_val) {
                         (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a + b)),
                         (Value::Str(a), Value::Str(b)) => Ok(Value::Str(format!("{}{}", a, b))),
+                        (a, b) if as_float_pair(&a, &b).is_some() => {
+                            let (x, y) = as_float_pair(&a, &b).unwrap();
+                            Ok(Value::Float(x + y))
+                        }
                         _ => Err("Invalid operand types for '+'".to_string()),
                     },
                     BinaryOp::Sub => match (l_val, r_val) {
                         (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a - b)),
+                        (a, b) if as_float_pair(&a, &b).is_some() => {
+                            let (x, y) = as_float_pair(&a, &b).unwrap();
+                            Ok(Value::Float(x - y))
+                        }
                         _ => Err("Invalid operand types for '-'".to_string()),
                     },
                     BinaryOp::Mul => match (l_val, r_val) {
                         (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a * b)),
+                        (a, b) if as_float_pair(&a, &b).is_some() => {
+                            let (x, y) = as_float_pair(&a, &b).unwrap();
+                            Ok(Value::Float(x * y))
+                        }
                         _ => Err("Invalid operand types for '*'".to_string()),
                     },
                     BinaryOp::Div => match (l_val, r_val) {
@@ -358,6 +371,14 @@ impl Evaluator {
                                 Err("Division by zero".to_string())
                             } else {
                                 Ok(Value::Int(a / b))
+                            }
+                        }
+                        (a, b) if as_float_pair(&a, &b).is_some() => {
+                            let (x, y) = as_float_pair(&a, &b).unwrap();
+                            if y == 0.0 {
+                                Err("Division by zero".to_string())
+                            } else {
+                                Ok(Value::Float(x / y))
                             }
                         }
                         _ => Err("Invalid operand types for '/'".to_string()),
@@ -383,21 +404,37 @@ impl Evaluator {
                     BinaryOp::Less => match (l_val, r_val) {
                         (Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a < b)),
                         (Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a < b)),
+                        (a, b) if as_float_pair(&a, &b).is_some() => {
+                            let (x, y) = as_float_pair(&a, &b).unwrap();
+                            Ok(Value::Bool(x < y))
+                        }
                         _ => Err("Incomparable types for '<'".to_string()),
                     },
                     BinaryOp::LessEqual => match (l_val, r_val) {
                         (Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a <= b)),
                         (Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a <= b)),
+                        (a, b) if as_float_pair(&a, &b).is_some() => {
+                            let (x, y) = as_float_pair(&a, &b).unwrap();
+                            Ok(Value::Bool(x <= y))
+                        }
                         _ => Err("Incomparable types for '<='".to_string()),
                     },
                     BinaryOp::Greater => match (l_val, r_val) {
                         (Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a > b)),
                         (Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a > b)),
+                        (a, b) if as_float_pair(&a, &b).is_some() => {
+                            let (x, y) = as_float_pair(&a, &b).unwrap();
+                            Ok(Value::Bool(x > y))
+                        }
                         _ => Err("Incomparable types for '>'".to_string()),
                     },
                     BinaryOp::GreaterEqual => match (l_val, r_val) {
                         (Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a >= b)),
                         (Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a >= b)),
+                        (a, b) if as_float_pair(&a, &b).is_some() => {
+                            let (x, y) = as_float_pair(&a, &b).unwrap();
+                            Ok(Value::Bool(x >= y))
+                        }
                         _ => Err("Incomparable types for '>='".to_string()),
                     },
                     BinaryOp::And => match (l_val, r_val) {
@@ -450,7 +487,9 @@ impl Evaluator {
                 match op {
                     UnaryOp::Negate => match val {
                         Value::Int(n) => Ok(Value::Int(-n)),
-                        _ => Err("Operand of '-' must be an integer".to_string()),
+                        // Nix parses -x as 0 - x, so -0.0 is 0.0.
+                        Value::Float(f) => Ok(Value::Float(0.0 - f)),
+                        _ => Err("Operand of '-' must be a number".to_string()),
                     },
                     UnaryOp::Not => match val {
                         Value::Bool(b) => Ok(Value::Bool(!b)),
@@ -560,5 +599,16 @@ fn is_constant(expr: &Expr) -> bool {
         Expr::Lit(_) => true,
         Expr::BinOp { left, right, .. } => is_constant(left) && is_constant(right),
         _ => false,
+    }
+}
+
+/// Both operands as floats when at least one is a float and the other is a
+/// number (Nix promotes the integer side).
+fn as_float_pair(a: &Value, b: &Value) -> Option<(f64, f64)> {
+    match (a, b) {
+        (Value::Float(x), Value::Float(y)) => Some((*x, *y)),
+        (Value::Float(x), Value::Int(y)) => Some((*x, *y as f64)),
+        (Value::Int(x), Value::Float(y)) => Some((*x as f64, *y)),
+        _ => None,
     }
 }
