@@ -866,3 +866,42 @@ fn test_eval_integer_overflow() {
     }
     assert!(eval_nix_source("1 / 0").is_err());
 }
+
+// Arithmetic, comparison and bitwise builtins. Expected values are from
+// nix-instantiate --eval --strict.
+#[test]
+fn test_eval_arithmetic_builtins() {
+    let cases = [
+        ("builtins.add 1 2", "3"),
+        ("builtins.add 1 0.5", "1.5"),
+        ("builtins.sub 1 2.5", "-1.5"),
+        ("builtins.mul 2.5 2", "5"),
+        ("builtins.div 7 2", "3"),
+        ("builtins.div (-7) 2", "-3"),
+        ("builtins.div 7.0 2", "3.5"),
+        ("builtins.lessThan 1 1.5", "true"),
+        ("builtins.lessThan \"b\" \"a\"", "false"),
+        ("builtins.bitAnd 12 10", "8"),
+        ("builtins.bitOr 12 10", "14"),
+        ("builtins.bitXor 12 10", "6"),
+        ("builtins.bitAnd (-1) 5", "5"),
+        ("builtins.sort builtins.lessThan [ 3 1 2 ]", "[ 1 2 3 ]"),
+        ("builtins.foldl' builtins.add 0 [ 1 2 3 4 ]", "10"),
+        ("map (builtins.mul 2) [ 1 2 3 ]", "[ 2 4 6 ]"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in [
+        "builtins.div 1 0",
+        "builtins.add 9223372036854775807 1",
+        "builtins.add \"a\" \"b\"",
+        "builtins.lessThan 1 \"a\"",
+        "builtins.bitAnd 1.0 1",
+    ] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
