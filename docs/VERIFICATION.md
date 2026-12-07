@@ -58,7 +58,7 @@ The pure Nix test framework (`tests/nix/test_runner.nix`) evaluates test cases h
 | **Shortest Path**| `test_shortest_path.nix`| Dijkstra minimum weight paths, Bellman-Ford negative edge detection |
 | **Dominator Tree**| `test_dominator.nix`| Lengauer-Tarjan flow graph dominators, chokepoint detection |
 | **SHA-256** | `test_sha256.nix` | NIST CAVP vectors: empty string, "abc", multi-block inputs |
-| **HMAC-SHA256** | `test_hmac.nix` | RFC 2104 test vectors: standard keys, keys exceeding block size (64 bytes) |
+| **HMAC-SHA256** | `test_hmac.nix` | RFC 4231 test cases 1, 2 and 6 (key longer than the 64-byte block) |
 | **Codecs** | `test_base64.nix`, `test_hex.nix`, `test_semver.nix` | RFC 4648 encoding/decoding, padding, hex conversions, SemVer caret/tilde constraint solving |
 | **Serializers** | `test_json.nix`, `test_yaml.nix`, `test_toml.nix`, `test_systemd.nix` | Sorted key JSON formatting, YAML indentation, TOML sectioning, Systemd unit sandboxing profiles |
 | **Specs** | `test_database.nix`, `test_slsa.nix`, `test_sbom.nix`, `test_cve.nix` | AST schema diffs, zero-downtime DDL, SLSA in-toto statements, CycloneDX 1.5 SBOM, CVE vulnerability gate |
