@@ -1,11 +1,21 @@
 // Praxis Execution Engine
 // Nix Lexer: High-Speed Lexical Tokenizer for Nix Expressions
 
+/// One piece of a string literal: literal text or the raw source of a
+/// ${ ... } interpolation, which the parser turns into an expression.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StrPart {
+    Lit(String),
+    Interp(String),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
     Ident(String),
     Int(i64),
     Str(String),
+    /// A string literal containing at least one ${ ... } interpolation.
+    InterpStr(Vec<StrPart>),
     Bool(bool),
     Null,
 
@@ -116,6 +126,75 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// Builds a plain string token, or an interpolated one when the literal
+    /// contained any ${ ... } segments.
+    fn string_token(mut parts: Vec<StrPart>, tail: String) -> Token {
+        if parts.is_empty() {
+            return Token::Str(tail);
+        }
+        parts.push(StrPart::Lit(tail));
+        parts.retain(|p| !matches!(p, StrPart::Lit(t) if t.is_empty()));
+        Token::InterpStr(parts)
+    }
+
+    /// Reads the raw source of an interpolation after its opening ${, up to
+    /// the matching closing brace. Nested braces, strings (which may contain
+    /// their own braces and quotes) and comments are skipped over intact.
+    fn read_interpolation(&mut self) -> Result<String, String> {
+        let mut src = String::new();
+        let mut depth = 1usize;
+        while let Some(c) = self.advance() {
+            match c {
+                '{' => {
+                    depth += 1;
+                    src.push(c);
+                }
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok(src);
+                    }
+                    src.push(c);
+                }
+                '"' => {
+                    src.push(c);
+                    while let Some(d) = self.advance() {
+                        src.push(d);
+                        if d == '\\' {
+                            if let Some(e) = self.advance() {
+                                src.push(e);
+                            }
+                        } else if d == '"' {
+                            break;
+                        }
+                    }
+                }
+                '\'' if self.peek() == Some('\'') => {
+                    src.push_str("''");
+                    self.advance();
+                    while let Some(d) = self.advance() {
+                        src.push(d);
+                        if d == '\'' && self.peek() == Some('\'') {
+                            src.push('\'');
+                            self.advance();
+                            break;
+                        }
+                    }
+                }
+                '#' => {
+                    while let Some(d) = self.advance() {
+                        if d == '\n' {
+                            src.push(d);
+                            break;
+                        }
+                    }
+                }
+                _ => src.push(c),
+            }
+        }
+        Err("Unterminated string interpolation".to_string())
+    }
+
     pub fn next_token(&mut self) -> Result<Token, String> {
         self.skip_whitespace_and_comments();
 
@@ -128,11 +207,28 @@ impl<'a> Lexer<'a> {
         if ch == '\'' && self.peek_next() == Some('\'') {
             self.advance(); // consume first '
             self.advance(); // consume second '
+            let mut parts = Vec::new();
             let mut s = String::new();
             while let Some(c) = self.advance() {
                 if c == '\'' && self.peek() == Some('\'') {
-                    self.advance(); // consume closing second '
-                    return Ok(Token::Str(s));
+                    self.advance(); // consume second '
+                    match self.peek() {
+                        // ''' is an escaped ''
+                        Some('\'') => {
+                            self.advance();
+                            s.push_str("''");
+                        }
+                        // ''$ is an escaped $
+                        Some('$') => {
+                            self.advance();
+                            s.push('$');
+                        }
+                        _ => return Ok(Self::string_token(parts, s)),
+                    }
+                } else if c == '$' && self.peek() == Some('{') {
+                    self.advance(); // consume '{'
+                    parts.push(StrPart::Lit(std::mem::take(&mut s)));
+                    parts.push(StrPart::Interp(self.read_interpolation()?));
                 } else {
                     s.push(c);
                 }
@@ -199,10 +295,15 @@ impl<'a> Lexer<'a> {
         // String literals ("...")
         if ch == '"' {
             self.advance(); // Consume opening quote
+            let mut parts = Vec::new();
             let mut s = String::new();
             while let Some(c) = self.advance() {
                 if c == '"' {
-                    return Ok(Token::Str(s));
+                    return Ok(Self::string_token(parts, s));
+                } else if c == '$' && self.peek() == Some('{') {
+                    self.advance(); // consume '{'
+                    parts.push(StrPart::Lit(std::mem::take(&mut s)));
+                    parts.push(StrPart::Interp(self.read_interpolation()?));
                 } else if c == '\\' {
                     if let Some(escaped) = self.advance() {
                         match escaped {
