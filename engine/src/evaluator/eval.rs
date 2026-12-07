@@ -19,11 +19,36 @@ impl Evaluator {
         let builtins_map = make_builtins_set();
         // Like Nix, toString is also reachable without the builtins. prefix,
         // which is how string interpolation of numbers is usually written.
-        if let Some(to_string) = builtins_map.get("toString") {
-            scope.insert("toString".to_string(), to_string.clone());
+        // `import` is global too.
+        for name in ["toString", "import"] {
+            if let Some(b) = builtins_map.get(name) {
+                scope.insert(name.to_string(), b.clone());
+            }
         }
         scope.insert("builtins".to_string(), Value::Attrs(builtins_map));
         scope
+    }
+
+    /// `import path`: parses the file (a directory means its default.nix)
+    /// and evaluates it in a fresh top-level scope, as Nix does. Relative
+    /// paths inside it resolve against its own directory; a relative `path`
+    /// here (from an inline expression) resolves against the working
+    /// directory.
+    pub fn import_file(&self, path: &str) -> Result<Value, String> {
+        let mut file = std::path::PathBuf::from(path);
+        if file.is_relative() {
+            let cwd = std::env::current_dir().map_err(|e| format!("import: {}", e))?;
+            file = cwd.join(file);
+        }
+        if file.is_dir() {
+            file.push("default.nix");
+        }
+        let source = std::fs::read_to_string(&file)
+            .map_err(|e| format!("import: cannot read '{}': {}", file.display(), e))?;
+        let dir = file.parent().unwrap_or(std::path::Path::new("/"));
+        let expr = crate::nix_ast::parse_nix_in_dir(&source, dir)
+            .map_err(|e| format!("{}: {}", file.display(), e))?;
+        self.eval(&expr, &self.new_global_scope())
     }
 
     pub fn force(&self, val: &Value) -> Result<Value, String> {
@@ -131,6 +156,10 @@ impl Evaluator {
 
                 self.eval(&body, &call_scope)
             }
+            Value::Builtin { name, .. } if name == "import" => match self.force(&arg_thunk)? {
+                Value::Str(path) => self.import_file(&path),
+                other => Err(format!("import: expected a path but found {}", other.type_of())),
+            },
             Value::Builtin { name, arity, mut args } => {
                 let forced_arg = self.force(&arg_thunk)?;
                 args.push(forced_arg);

@@ -5,7 +5,7 @@ use std::env;
 use std::fs;
 use std::process;
 
-use praxis_core::evaluator::eval_nix_source;
+use praxis_core::evaluator::{eval_nix_file, eval_nix_source};
 use praxis_core::generators::{EbpfGenerator, OciGenerator, SlsaGenerator, SystemdGenerator};
 use praxis_core::nix_ast::parse_nix;
 use praxis_core::simulator::{
@@ -23,7 +23,8 @@ USAGE:
     praxis <SUBCOMMAND> [OPTIONS]
 
 SUBCOMMANDS:
-    eval <EXPR>          Evaluate an inline Nix expression or expression file
+    eval <EXPR>          Evaluate an inline Nix expression
+    eval --file <FILE>   Evaluate a Nix file (relative paths and imports resolve from its directory)
     lint <FILE>          Run static AST analysis and dead code detection
     simulate             Execute deterministic hypervisor boot and Raft consensus simulation
     build                Synthesize OCI image manifests, systemd units, eBPF C, and SLSA provenance
@@ -55,20 +56,21 @@ fn main() {
                 eprintln!("Error: 'eval' requires an expression or file path.");
                 process::exit(1);
             }
-            let source = if args[2] == "--file" || args[2] == "-f" {
+            let result = if args[2] == "--file" || args[2] == "-f" {
                 if args.len() < 4 {
                     eprintln!("Error: '--file' requires a path.");
                     process::exit(1);
                 }
-                fs::read_to_string(&args[3]).unwrap_or_else(|e| {
+                if let Err(e) = fs::metadata(&args[3]) {
                     eprintln!("Error reading file {}: {}", args[3], e);
                     process::exit(1);
-                })
+                }
+                eval_nix_file(std::path::Path::new(&args[3]))
             } else {
-                args[2].clone()
+                eval_nix_source(&args[2])
             };
 
-            match eval_nix_source(&source) {
+            match result {
                 Ok(val) => {
                     println!("{}", val.to_string_repr());
                 }
