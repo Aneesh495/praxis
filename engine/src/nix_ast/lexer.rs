@@ -353,6 +353,26 @@ impl<'a> Lexer<'a> {
             return Ok(Token::Str(path));
         }
 
+        // Absolute path literals: /etc/foo. Like Nix, a `/` that starts a token
+        // and is directly followed by a path character begins a path (`//` and
+        // `/*` stay an operator and a comment).
+        if ch == '/' {
+            if let Some(next) = self.peek_next() {
+                if next.is_alphanumeric() || next == '.' || next == '_' || next == '-' {
+                    let mut path = String::new();
+                    while let Some(c) = self.peek() {
+                        if c.is_alphanumeric() || c == '.' || c == '/' || c == '-' || c == '_' || c == '+' {
+                            path.push(c);
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    return Ok(Token::Str(path));
+                }
+            }
+        }
+
         // Multi-char operators and single punctuation
         self.advance();
         match ch {
