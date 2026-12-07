@@ -491,3 +491,41 @@ fn test_eval_absolute_path_literals() {
         }
     }
 }
+
+// builtins.replaceStrings was missing (and lib/shell_gen.nix uses it to
+// escape single quotes). Expected values were taken from
+// nix-instantiate --eval --strict.
+#[test]
+fn test_eval_replace_strings() {
+    let cases = [
+        (r#"builtins.replaceStrings ["a"] ["b"] "banana""#, r#""bbnbnb""#),
+        (r#"builtins.replaceStrings ["a" "b"] ["b" "c"] "ab""#, r#""bc""#),
+        (r#"builtins.replaceStrings [""] ["-"] "ab""#, r#""-a-b-""#),
+        (r#"builtins.replaceStrings ["" "a"] ["-" "+"] "ab""#, r#""-a-b-""#),
+        (r#"builtins.replaceStrings ["a" ""] ["+" "-"] "ab""#, r#""+-b-""#),
+        (r#"builtins.replaceStrings [""] ["-"] """#, r#""-""#),
+        (r#"builtins.replaceStrings ["a"] [""] "banana""#, r#""bnn""#),
+        (r#"builtins.replaceStrings ["ab" "a"] ["x" "y"] "ab""#, r#""x""#),
+        (r#"builtins.replaceStrings ["a" "ab"] ["y" "x"] "ab""#, r#""yb""#),
+        (r#"builtins.replaceStrings [] [] "abc""#, r#""abc""#),
+        (r#"builtins.replaceStrings ["foo" "bar"] ["bar" "foo"] "foobar""#, r#""barfoo""#),
+        (r#"let f = builtins.replaceStrings ["x"]; in f ["y"] "xyx""#, r#""yyy""#),
+        // A replacement that is never used is not type-checked.
+        (r#"builtins.replaceStrings ["a"] [1] "b""#, r#""b""#),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in [
+        r#"builtins.replaceStrings ["a"] [1] "a""#,
+        r#"builtins.replaceStrings [1] ["b"] "a""#,
+        r#"builtins.replaceStrings ["a"] ["b" "c"] "a""#,
+        r#"builtins.replaceStrings { } ["b"] "a""#,
+        r#"builtins.replaceStrings ["a"] ["b"] 5"#,
+    ] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
