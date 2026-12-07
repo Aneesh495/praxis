@@ -28,7 +28,7 @@ impl Linter {
             Expr::LetIn { bindings, body } => {
                 let mut bound_names = HashSet::new();
                 for entry in bindings {
-                    if let Some(first_key) = entry.path.first() {
+                    if let Some(AttrName::Static(first_key)) = entry.path.first() {
                         bound_names.insert(first_key.clone());
                     }
                     self.traverse(&entry.value, warnings);

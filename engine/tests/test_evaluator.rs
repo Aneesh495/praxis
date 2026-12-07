@@ -395,3 +395,39 @@ fn test_import_resolves_paths_from_the_importing_file() {
     assert!(eval_nix_source("import 5").is_err());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn test_eval_dynamic_attribute_names() {
+    let cases = [
+        ("let m = { a = 1; }; c = \"a\"; in m.${c}", "1"),
+        ("let c = \"a\"; in { a = 1; }.\"${c}\"", "1"),
+        ("let c = \"a\"; in { ${c} = 2; }", "{ a = 2; }"),
+        ("let c = \"a\"; in { \"${c}x\" = 2; }", "{ ax = 2; }"),
+        ("let k = \"b\"; in { a.${k} = 1; a.c = 2; }", "{ a = { b = 1; c = 2; }; }"),
+        ("let c = \"a\"; in { a = 1; } ? ${c}", "true"),
+        ("let c = \"z\"; in { a = 1; } ? ${c}", "false"),
+        ("let c = \"z\"; in { a = 1; }.${c} or 7", "7"),
+        ("{ ${null} = 1; b = 2; }", "{ b = 2; }"),
+        (
+            "builtins.foldl' (acc: n: acc // { ${n} = builtins.stringLength n; }) { } [ \"x\" \"yy\" ]",
+            "{ x = 1; yy = 2; }",
+        ),
+        ("let ${\"a\"} = 1; in a", "1"),
+        ("rec { a = \"x\"; ${a} = 1; }", "{ a = \"x\"; x = 1; }"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in [
+        "{ ${1} = 2; }",
+        "{ a = 1; }.${null}",
+        "let c = \"a\"; in let ${c} = 1; in a",
+        "rec { a = \"x\"; ${a} = 1; b = x; }",
+        "{ ${\"a\"} = 1; a = 2; }",
+    ] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
