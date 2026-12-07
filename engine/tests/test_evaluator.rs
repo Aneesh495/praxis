@@ -626,3 +626,30 @@ fn test_eval_global_builtins() {
     let err = eval_nix_source(r#"abort "boom""#).err().expect("should fail");
     assert_eq!(err, "evaluation aborted with the following error message: 'boom'");
 }
+
+// builtins.seq and builtins.deepSeq were missing, so lib/modules.nix
+// (evalModules forces its assertion check with seq) could not evaluate.
+// Expected values are from nix-instantiate --eval --strict.
+#[test]
+fn test_eval_seq_deep_seq() {
+    let cases = [
+        ("builtins.seq 1 2", "2"),
+        (r#"builtins.seq [ (throw "lazy") ] 2"#, "2"),
+        (r#"builtins.seq { a = throw "lazy"; } 2"#, "2"),
+        ("builtins.deepSeq [ 1 { a = 2; } ] 3", "3"),
+        (r#"builtins.seq (x: x) "ok""#, r#""ok""#),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for (src, msg) in [
+        (r#"builtins.seq (throw "forced") 2"#, "throw: forced"),
+        (r#"builtins.deepSeq [ (throw "deep") ] 2"#, "throw: deep"),
+        (r#"builtins.deepSeq { a = { b = throw "deep"; }; } 2"#, "throw: deep"),
+    ] {
+        assert_eq!(eval_nix_source(src).err().as_deref(), Some(msg), "{}", src);
+    }
+}
