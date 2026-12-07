@@ -26,7 +26,6 @@ pub enum BinaryOp {
     And,
     Or,
     Implies,
-    HasAttr,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,5 +97,10 @@ pub enum Expr {
     Assert {
         cond: Box<Expr>,
         body: Box<Expr>,
+    },
+    /// `e ? a.b.c`: the right-hand side is an attribute path, not an expression.
+    HasAttr {
+        expr: Box<Expr>,
+        path: Vec<String>,
     },
 }
