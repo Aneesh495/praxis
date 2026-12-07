@@ -17,10 +17,9 @@ impl Evaluator {
     pub fn new_global_scope(&self) -> Scope {
         let scope = Scope::new();
         let builtins_map = make_builtins_set();
-        // Like Nix, toString is also reachable without the builtins. prefix,
-        // which is how string interpolation of numbers is usually written.
-        // `import` is global too.
-        for name in ["toString", "import"] {
+        // Like Nix, a few builtins (toString, import, map, throw, ...) are
+        // also reachable without the builtins. prefix.
+        for name in builtins::GLOBAL_BUILTINS.iter().copied() {
             if let Some(b) = builtins_map.get(name) {
                 scope.insert(name.to_string(), b.clone());
             }
