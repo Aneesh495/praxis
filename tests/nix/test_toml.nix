@@ -20,7 +20,7 @@ runner.runSuite "toml" [
       res = toml.toTOML val;
     in
     builtins.match ".*title = \"Praxis Config\".*" res != null &&
-    builtins.match ".*\\[server\\].*" res != null &&
+    builtins.match ".*[[]server[]].*" res != null &&
     builtins.match ".*port = 8080.*" res != null
   ))
 ]

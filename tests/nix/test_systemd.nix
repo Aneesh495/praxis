@@ -25,10 +25,10 @@ runner.runSuite "systemd" [
       };
       res = systemd.renderUnit unitDef;
     in
-    builtins.match ".*\\[Unit\\].*" res != null &&
-    builtins.match ".*\\[Service\\].*" res != null &&
+    builtins.match ".*[[]Unit[]].*" res != null &&
+    builtins.match ".*[[]Service[]].*" res != null &&
     builtins.match ".*ProtectSystem=strict.*" res != null &&
     builtins.match ".*PrivateTmp=true.*" res != null &&
-    builtins.match ".*\\[Install\\].*" res != null
+    builtins.match ".*[[]Install[]].*" res != null
   ))
 ]

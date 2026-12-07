@@ -25,6 +25,6 @@ runner.runSuite "sha256" [
     let
       hash = sha256.hashString "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
     in
-    hash == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff21a7f7eced97a14496cb"
+    hash == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
   ))
 ]
