@@ -94,4 +94,32 @@ runner.runSuite "modules" [
     in
     res.config.cluster.fqdn == "praxis.internal.net"
   ))
+
+  (runner.testCase "type_contract_violation_is_rejected" (_:
+    let
+      res = lib.evalModules {
+        modules = [
+          {
+            options.server.port = lib.mkOption { type = lib.types.port; };
+            config.server.port = "not-a-port";
+          }
+        ];
+      };
+    in
+    !(builtins.tryEval res.config.server.port).success
+  ))
+
+  (runner.testCase "failed_assertion_aborts_evaluation" (_:
+    let
+      res = lib.evalModules {
+        modules = [
+          {
+            options.server.port = lib.mkOption { type = lib.types.port; default = 8080; };
+            assertions = [ { assertion = false; message = "port must be reviewed"; } ];
+          }
+        ];
+      };
+    in
+    !(builtins.tryEval res.config).success
+  ))
 ]
