@@ -319,3 +319,42 @@ fn test_eval_elem_concat_lists_and_sort() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+#[test]
+fn test_eval_attrset_builtins() {
+    let cases = [
+        ("builtins.listToAttrs [ { name = \"a\"; value = 1; } { name = \"b\"; value = 2; } ]", "{ a = 1; b = 2; }"),
+        // First occurrence of a name wins, as in Nix.
+        ("builtins.listToAttrs [ { name = \"a\"; value = 1; } { name = \"a\"; value = 2; } ]", "{ a = 1; }"),
+        // Values are not forced while building the set.
+        ("(builtins.listToAttrs [ { name = \"x\"; value = throw \"lazy\"; } { name = \"y\"; value = 3; } ]).y", "3"),
+        (
+            "builtins.listToAttrs (builtins.map (n: { name = n; value = builtins.stringLength n; }) [ \"ab\" \"cde\" ])",
+            "{ ab = 2; cde = 3; }",
+        ),
+        ("builtins.mapAttrs (n: v: v * 10) { a = 1; b = 2; }", "{ a = 10; b = 20; }"),
+        ("builtins.mapAttrs (n: v: n + \"=\" + v) { x = \"1\"; y = \"2\"; }", "{ x = \"x=1\"; y = \"y=2\"; }"),
+        ("builtins.removeAttrs { a = 1; b = 2; c = 3; } [ \"a\" \"c\" ]", "{ b = 2; }"),
+        ("builtins.removeAttrs { a = 1; } [ \"zzz\" ]", "{ a = 1; }"),
+        (
+            "builtins.attrNames (builtins.removeAttrs (builtins.mapAttrs (n: v: v + 1) { a = 1; b = 2; }) [ \"b\" ])",
+            "[ \"a\" ]",
+        ),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in [
+        "builtins.listToAttrs [ { name = 1; value = 2; } ]",
+        "builtins.listToAttrs [ { value = 2; } ]",
+        "builtins.listToAttrs [ 5 ]",
+        "builtins.mapAttrs (n: v: v) [ 1 ]",
+        "builtins.removeAttrs { a = 1; } [ 1 ]",
+        "builtins.removeAttrs [ ] [ \"a\" ]",
+    ] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
