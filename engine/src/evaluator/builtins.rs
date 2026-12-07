@@ -224,6 +224,69 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
             }
             Ok(Value::List(merge_sort(items, &less)?))
         }
+        "genericClosure" => {
+            // Worklist closure: items are visited in order, an item whose
+            // `key` was already seen is skipped, and `operator` results are
+            // queued behind the pending items (same order as Nix).
+            let spec = attrs_arg(name, &args[0])?;
+            let start = spec
+                .get("startSet")
+                .ok_or_else(|| "builtins.genericClosure: attribute 'startSet' is missing".to_string())?;
+            let operator = spec
+                .get("operator")
+                .ok_or_else(|| "builtins.genericClosure: attribute 'operator' is missing".to_string())?;
+            let operator = force(operator)?;
+            let mut queue: std::collections::VecDeque<Value> = match force(start)? {
+                Value::List(items) => items.into_iter().collect(),
+                other => {
+                    return Err(format!(
+                        "builtins.genericClosure: 'startSet' is {} instead of a list",
+                        other.type_of()
+                    ))
+                }
+            };
+            let mut seen: Vec<Value> = Vec::new();
+            let mut out = Vec::new();
+            while let Some(item) = queue.pop_front() {
+                let item = force(&item)?;
+                let key = match &item {
+                    Value::Attrs(a) => match a.get("key") {
+                        Some(k) => force(k)?,
+                        None => {
+                            return Err("builtins.genericClosure: element is missing attribute 'key'".to_string())
+                        }
+                    },
+                    other => {
+                        return Err(format!(
+                            "builtins.genericClosure: element is {} instead of a set",
+                            other.type_of()
+                        ))
+                    }
+                };
+                let mut dup = false;
+                for k in &seen {
+                    if values_equal(k, &key, force)? {
+                        dup = true;
+                        break;
+                    }
+                }
+                if dup {
+                    continue;
+                }
+                seen.push(key);
+                match force(&apply(&operator, item.clone())?)? {
+                    Value::List(next) => queue.extend(next),
+                    other => {
+                        return Err(format!(
+                            "builtins.genericClosure: operator returned {} instead of a list",
+                            other.type_of()
+                        ))
+                    }
+                }
+                out.push(item);
+            }
+            Ok(Value::List(out))
+        }
         "listToAttrs" => {
             // Each element is { name = "..."; value = ...; }. The first
             // occurrence of a name wins, as in Nix; values stay unforced.
@@ -425,7 +488,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "isAttrs", "isList", "isString", "isInt", "isBool", "isFunction",
         "typeOf", "toString", "map", "filter", "foldl'", "genList", "all",
         "any", "concatMap", "elem", "concatLists", "sort",
-        "listToAttrs", "mapAttrs", "removeAttrs", "import",
+        "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure",
     ];
     for b in builtins {
         map.insert(

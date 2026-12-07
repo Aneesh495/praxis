@@ -431,3 +431,41 @@ fn test_eval_dynamic_attribute_names() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+// builtins.genericClosure was missing. Expected values were taken from
+// nix-instantiate --eval --strict.
+#[test]
+fn test_eval_generic_closure() {
+    let cases = [
+        (
+            "builtins.genericClosure { startSet = [ { key = 1; } ]; operator = x: if x.key < 5 then [ { key = x.key + 1; } ] else [ ]; }",
+            "[ { key = 1; } { key = 2; } { key = 3; } { key = 4; } { key = 5; } ]",
+        ),
+        (
+            "builtins.map (x: x.key) (builtins.genericClosure { startSet = [ { key = 1; } { key = 2; } ]; operator = x: if x.key < 4 then [ { key = x.key * 2; } { key = x.key + 2; } ] else [ ]; })",
+            "[ 1 2 3 4 6 5 ]",
+        ),
+        (
+            "builtins.map (x: x.key) (builtins.genericClosure { startSet = [ { key = \"a\"; } ]; operator = x: [ { key = \"a\"; } ]; })",
+            "[ \"a\" ]",
+        ),
+        ("builtins.length (builtins.genericClosure { startSet = [ ]; operator = x: [ ]; })", "0"),
+        (
+            "builtins.map (x: x.v) (builtins.genericClosure { startSet = [ { key = 3; v = 1; } { key = 3; v = 2; } ]; operator = x: [ ]; })",
+            "[ 1 ]",
+        ),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in [
+        "builtins.genericClosure { startSet = [ { a = 1; } ]; operator = x: [ ]; }",
+        "builtins.genericClosure { operator = x: [ ]; }",
+        "builtins.genericClosure { startSet = [ { key = 1; } ]; operator = x: 5; }",
+    ] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
