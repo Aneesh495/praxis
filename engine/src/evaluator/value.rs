@@ -62,6 +62,46 @@ pub fn format_float_g(x: f64) -> String {
     }
 }
 
+/// Nix string literal for `s`, escaped the way `nix-instantiate --eval`
+/// prints it: `"`, `\`, newline, carriage return and tab are escaped, and so
+/// is `${` so the output never reads as an interpolation.
+pub fn quote_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '$' if chars.peek() == Some(&'{') => out.push_str("\\$"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Attribute name as Nix prints it: bare when it is a valid identifier,
+/// quoted otherwise (including the keywords that cannot be used bare).
+fn attr_name_repr(name: &str) -> String {
+    const KEYWORDS: &[&str] = &["assert", "else", "if", "in", "inherit", "let", "rec", "then", "with"];
+    let mut chars = name.chars();
+    let valid = match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+            chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '\'' | '-'))
+        }
+        _ => false,
+    };
+    if valid && !KEYWORDS.contains(&name) {
+        name.to_string()
+    } else {
+        quote_string(name)
+    }
+}
+
 impl Value {
     pub fn thunk(expr: Expr, scope: Scope) -> Self {
         Value::Thunk(Rc::new(RefCell::new(ThunkState::Unevaluated(
@@ -90,17 +130,26 @@ impl Value {
             Value::Bool(b) => b.to_string(),
             Value::Int(n) => n.to_string(),
             Value::Float(f) => format_float_g(*f),
-            Value::Str(s) => format!("\"{}\"", s),
+            Value::Str(s) => quote_string(s),
             Value::List(items) => {
-                let inner: Vec<String> = items.iter().map(|i| i.to_string_repr()).collect();
-                format!("[ {} ]", inner.join(" "))
+                let mut out = String::from("[ ");
+                for item in items {
+                    out.push_str(&item.to_string_repr());
+                    out.push(' ');
+                }
+                out.push(']');
+                out
             }
             Value::Attrs(attrs) => {
-                let mut entries = Vec::new();
+                let mut out = String::from("{ ");
                 for (k, v) in attrs {
-                    entries.push(format!("{} = {};", k, v.to_string_repr()));
+                    out.push_str(&attr_name_repr(k));
+                    out.push_str(" = ");
+                    out.push_str(&v.to_string_repr());
+                    out.push_str("; ");
                 }
-                format!("{{ {} }}", entries.join(" "))
+                out.push('}');
+                out
             }
             Value::Lambda { .. } => "<LAMBDA>".to_string(),
             Value::Builtin { name, .. } => format!("<BUILTIN:{}>", name),
