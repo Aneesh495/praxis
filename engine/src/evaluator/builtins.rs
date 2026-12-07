@@ -8,6 +8,16 @@ use super::value::Value;
 /// throw apart from other evaluation errors.
 pub const THROW_PREFIX: &str = "throw: ";
 
+/// Error raised by a failed `assert`.
+pub const ASSERTION_FAILED: &str = "Assertion failed";
+
+/// Errors `builtins.tryEval` catches: like Nix, only `throw` and failed
+/// assertions. Everything else (type errors, `abort`, missing attributes)
+/// still propagates.
+pub fn is_catchable_error(err: &str) -> bool {
+    err.starts_with(THROW_PREFIX) || err == ASSERTION_FAILED
+}
+
 /// Builtins that Nix also binds in the global scope, without `builtins.`.
 pub const GLOBAL_BUILTINS: &[&str] = &[
     "toString", "import", "map", "removeAttrs", "isNull", "throw", "abort", "baseNameOf", "dirOf",
@@ -600,7 +610,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "any", "concatMap", "elem", "concatLists", "sort",
         "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
         "isNull", "throw", "abort", "baseNameOf", "dirOf",
-        "seq", "deepSeq",
+        "seq", "deepSeq", "tryEval",
     ];
     for b in builtins {
         map.insert(

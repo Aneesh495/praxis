@@ -61,10 +61,20 @@ impl Evaluator {
                     }
                     ThunkState::Unevaluated(expr, scope) => {
                         *rc_thunk.borrow_mut() = ThunkState::Evaluating;
-                        let evaluated = self.eval(&expr, &scope)?;
-                        let forced = self.force(&evaluated)?;
-                        *rc_thunk.borrow_mut() = ThunkState::Evaluated(forced.clone());
-                        Ok(forced)
+                        let result = self.eval(&expr, &scope).and_then(|v| self.force(&v));
+                        match result {
+                            Ok(forced) => {
+                                *rc_thunk.borrow_mut() = ThunkState::Evaluated(forced.clone());
+                                Ok(forced)
+                            }
+                            Err(e) => {
+                                // Leave the thunk re-evaluable so a second
+                                // force reports the same error (tryEval can
+                                // catch it) instead of a bogus cycle.
+                                *rc_thunk.borrow_mut() = ThunkState::Unevaluated(expr, scope);
+                                Err(e)
+                            }
+                        }
                     }
                 }
             }
@@ -154,6 +164,23 @@ impl Evaluator {
                 }
 
                 self.eval(&body, &call_scope)
+            }
+            // tryEval needs its argument unforced: forcing it is the
+            // operation that may fail.
+            Value::Builtin { name, .. } if name == "tryEval" => {
+                let mut result = BTreeMap::new();
+                match self.force(&arg_thunk) {
+                    Ok(v) => {
+                        result.insert("success".to_string(), Value::Bool(true));
+                        result.insert("value".to_string(), v);
+                    }
+                    Err(e) if builtins::is_catchable_error(&e) => {
+                        result.insert("success".to_string(), Value::Bool(false));
+                        result.insert("value".to_string(), Value::Bool(false));
+                    }
+                    Err(e) => return Err(e),
+                }
+                Ok(Value::Attrs(result))
             }
             Value::Builtin { name, .. } if name == "import" => match self.force(&arg_thunk)? {
                 Value::Str(path) => self.import_file(&path),
@@ -459,7 +486,7 @@ impl Evaluator {
                 let cond_val = self.force(&self.eval(cond, scope)?)?;
                 match cond_val {
                     Value::Bool(true) => self.eval(body, scope),
-                    Value::Bool(false) => Err("Assertion failed".to_string()),
+                    Value::Bool(false) => Err(builtins::ASSERTION_FAILED.to_string()),
                     _ => Err("Assertion condition must be boolean".to_string()),
                 }
             }
