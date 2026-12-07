@@ -72,6 +72,7 @@ pub struct Lexer<'a> {
     _phantom: std::marker::PhantomData<&'a ()>,
     chars: Vec<char>,
     pos: usize,
+    base_dir: Option<std::path::PathBuf>,
 }
 
 impl<'a> Lexer<'a> {
@@ -80,7 +81,16 @@ impl<'a> Lexer<'a> {
             _phantom: std::marker::PhantomData,
             chars: input.chars().collect(),
             pos: 0,
+            base_dir: None,
         }
+    }
+
+    /// Lexer for a file's contents: relative path literals (./x, ../x) are
+    /// resolved against `dir`, the directory holding the file, as Nix does.
+    pub fn with_base_dir(input: &'a str, dir: &std::path::Path) -> Self {
+        let mut lexer = Self::new(input);
+        lexer.base_dir = Some(dir.to_path_buf());
+        lexer
     }
 
     fn peek(&self) -> Option<char> {
@@ -337,6 +347,9 @@ impl<'a> Lexer<'a> {
                     break;
                 }
             }
+            if let Some(dir) = &self.base_dir {
+                return Ok(Token::Str(normalize_path(&dir.join(&path))));
+            }
             return Ok(Token::Str(path));
         }
 
@@ -444,4 +457,23 @@ impl<'a> Lexer<'a> {
         }
         Ok(tokens)
     }
+}
+
+/// Lexically normalizes a path (drops `.` and resolves `..`) without touching
+/// the filesystem, so `/a/b/./c/../d.nix` becomes `/a/b/d.nix`.
+pub fn normalize_path(path: &std::path::Path) -> String {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out.to_string_lossy().into_owned()
 }
