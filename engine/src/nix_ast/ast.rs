@@ -44,9 +44,17 @@ pub enum Pattern {
     },
 }
 
+/// One segment of an attribute path: `a`, `"a"`, or a dynamic `${e}` /
+/// `"x${e}"` whose name is computed at evaluation time.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AttrName {
+    Static(String),
+    Dynamic(Box<Expr>),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AttrEntry {
-    pub path: Vec<String>,
+    pub path: Vec<AttrName>,
     pub value: Expr,
 }
 
@@ -87,7 +95,7 @@ pub enum Expr {
     },
     Select {
         expr: Box<Expr>,
-        attr_path: Vec<String>,
+        attr_path: Vec<AttrName>,
         default: Option<Box<Expr>>,
     },
     With {
@@ -101,6 +109,6 @@ pub enum Expr {
     /// `e ? a.b.c`: the right-hand side is an attribute path, not an expression.
     HasAttr {
         expr: Box<Expr>,
-        path: Vec<String>,
+        path: Vec<AttrName>,
     },
 }

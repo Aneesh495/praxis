@@ -277,24 +277,31 @@ impl Parser {
         Ok(left)
     }
 
-    fn parse_has_attr_path(&mut self) -> Result<Vec<String>, String> {
+    /// Parses one attribute-path segment if the next token starts one.
+    fn parse_attr_name(&mut self) -> Result<Option<AttrName>, String> {
+        let name = match self.peek().clone() {
+            Token::Ident(id) => AttrName::Static(id),
+            Token::Str(s) => AttrName::Static(s),
+            Token::InterpStr(parts) => AttrName::Dynamic(Box::new(interpolated_string(&parts)?)),
+            Token::DollarBrace => {
+                self.advance(); // consume ${
+                let inner = self.parse_expression()?;
+                self.expect(&Token::CloseBrace)?;
+                return Ok(Some(AttrName::Dynamic(Box::new(inner))));
+            }
+            _ => return Ok(None),
+        };
+        self.advance();
+        Ok(Some(name))
+    }
+
+    fn parse_has_attr_path(&mut self) -> Result<Vec<AttrName>, String> {
         let mut path = Vec::new();
         loop {
-            match self.peek().clone() {
-                Token::Ident(id) => {
-                    self.advance();
-                    path.push(id);
-                }
-                Token::Str(s) => {
-                    self.advance();
-                    path.push(s);
-                }
-                Token::InterpStr(parts) => {
-                    self.advance();
-                    path.push(raw_string(&parts));
-                }
-                other => {
-                    return Err(format!("Expected attribute name after '?', found {:?}", other));
+            match self.parse_attr_name()? {
+                Some(name) => path.push(name),
+                None => {
+                    return Err(format!("Expected attribute name after '?', found {:?}", self.peek()));
                 }
             }
             if !self.match_token(&Token::Dot) {
@@ -359,37 +366,12 @@ impl Parser {
         // `or` default covers every segment, as in Nix.
         let mut path = Vec::new();
         while self.match_token(&Token::Dot) {
-            match self.peek().clone() {
-                Token::Ident(id) => {
-                    self.advance();
-                    path.push(id);
-                }
-                Token::Str(s) => {
-                    self.advance();
-                    path.push(s);
-                }
-                Token::InterpStr(parts) => {
-                    self.advance();
-                    path.push(raw_string(&parts));
-                }
-                Token::DollarBrace => {
-                    self.advance(); // consume ${
-                    let mut inner = String::new();
-                    while !self.check(&Token::CloseBrace) && !self.check(&Token::Eof) {
-                        match self.advance() {
-                            Token::Ident(name) => inner.push_str(&name),
-                            Token::Str(s) => inner.push_str(&s),
-                            Token::Dot => inner.push('.'),
-                            other => inner.push_str(&format!("{:?}", other)),
-                        }
-                    }
-                    self.expect(&Token::CloseBrace)?;
-                    path.push(inner);
-                }
-                other => {
+            match self.parse_attr_name()? {
+                Some(name) => path.push(name),
+                None => {
                     return Err(format!(
                         "Expected identifier after '.' in attribute selection, found {:?}",
-                        other
+                        self.peek()
                     ));
                 }
             }
@@ -482,24 +464,9 @@ impl Parser {
     fn parse_attr_entry(&mut self) -> Result<AttrEntry, String> {
         let mut path = Vec::new();
         loop {
-            match self.advance() {
-                Token::Ident(id) => path.push(id),
-                Token::Str(s) => path.push(s),
-                Token::InterpStr(parts) => path.push(raw_string(&parts)),
-                Token::DollarBrace => {
-                    let mut inner = String::new();
-                    while !self.check(&Token::CloseBrace) && !self.check(&Token::Eof) {
-                        match self.advance() {
-                            Token::Ident(name) => inner.push_str(&name),
-                            Token::Str(s) => inner.push_str(&s),
-                            Token::Dot => inner.push('.'),
-                            other => inner.push_str(&format!("{:?}", other)),
-                        }
-                    }
-                    self.expect(&Token::CloseBrace)?;
-                    path.push(inner);
-                }
-                other => return Err(format!("Expected attribute key identifier, found {:?}", other)),
+            match self.parse_attr_name()? {
+                Some(name) => path.push(name),
+                None => return Err(format!("Expected attribute key identifier, found {:?}", self.peek())),
             }
             if !self.match_token(&Token::Dot) {
                 break;
@@ -526,13 +493,13 @@ impl Parser {
                 let value = match &from_expr {
                     Some(src) => Expr::Select {
                         expr: Box::new(src.clone()),
-                        attr_path: vec![name.clone()],
+                        attr_path: vec![AttrName::Static(name.clone())],
                         default: None,
                     },
                     None => Expr::Ident(name.clone()),
                 };
                 entries.push(AttrEntry {
-                    path: vec![name],
+                    path: vec![AttrName::Static(name)],
                     value,
                 });
             } else {
@@ -571,16 +538,4 @@ fn interpolated_string(parts: &[StrPart]) -> Result<Expr, String> {
         };
     }
     Ok(expr)
-}
-
-/// Attribute keys are static strings here, so an interpolated key keeps its
-/// source text.
-fn raw_string(parts: &[StrPart]) -> String {
-    parts
-        .iter()
-        .map(|p| match p {
-            StrPart::Lit(t) => t.clone(),
-            StrPart::Interp(src) => format!("${{{}}}", src),
-        })
-        .collect()
 }
