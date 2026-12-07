@@ -285,6 +285,31 @@ impl Evaluator {
 
             Expr::BinOp { op, left, right } => {
                 let l_val = self.force(&self.eval(left, scope)?)?;
+
+                // Nix evaluates &&, || and -> lazily: once the left operand
+                // decides the result the right operand is never forced, so
+                // `false && (builtins.head 1 == 1)` is false, not an error.
+                // The left operand must still be a Boolean.
+                let short_circuit = match (op, &l_val) {
+                    (BinaryOp::And, Value::Bool(false)) => Some(false),
+                    (BinaryOp::Or, Value::Bool(true)) => Some(true),
+                    (BinaryOp::Implies, Value::Bool(false)) => Some(true),
+                    (BinaryOp::And | BinaryOp::Or | BinaryOp::Implies, Value::Bool(true) | Value::Bool(false)) => None,
+                    (BinaryOp::And, other) => {
+                        return Err(format!("Operands of '&&' must be booleans, but the left operand is {}", other.type_of()));
+                    }
+                    (BinaryOp::Or, other) => {
+                        return Err(format!("Operands of '||' must be booleans, but the left operand is {}", other.type_of()));
+                    }
+                    (BinaryOp::Implies, other) => {
+                        return Err(format!("Operands of '->' must be booleans, but the left operand is {}", other.type_of()));
+                    }
+                    _ => None,
+                };
+                if let Some(result) = short_circuit {
+                    return Ok(Value::Bool(result));
+                }
+
                 let r_val = self.force(&self.eval(right, scope)?)?;
 
                 match op {
