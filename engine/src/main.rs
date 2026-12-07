@@ -102,6 +102,7 @@ fn main() {
                         for w in warnings {
                             println!("  [{}] {}", w.rule, w.message);
                         }
+                        process::exit(1);
                     }
                 }
                 Err(err) => {

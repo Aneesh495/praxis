@@ -26,20 +26,37 @@ impl Linter {
     fn traverse(&self, expr: &Expr, warnings: &mut Vec<LintWarning>) {
         match expr {
             Expr::LetIn { bindings, body } => {
-                let mut bound_names = HashSet::new();
+                // Bindings in declaration order, first occurrence only, so the
+                // warning order is stable from run to run.
+                let mut bound_names: Vec<String> = Vec::new();
                 for entry in bindings {
                     if let Some(AttrName::Static(first_key)) = entry.path.first() {
-                        bound_names.insert(first_key.clone());
+                        if !bound_names.contains(first_key) {
+                            bound_names.push(first_key.clone());
+                        }
                     }
                     self.traverse(&entry.value, warnings);
                 }
 
-                // Check if variables in let-in are referenced in body
+                // let is recursive: a binding counts as used when the body or
+                // any other binding of the same let refers to it.
                 let mut used_in_body = HashSet::new();
                 self.collect_identifiers(body, &mut used_in_body);
 
                 for name in bound_names {
-                    if !used_in_body.contains(&name) {
+                    let used_by_sibling = bindings.iter().any(|other| {
+                        let is_self = matches!(
+                            other.path.first(),
+                            Some(AttrName::Static(k)) if *k == name
+                        );
+                        if is_self {
+                            return false;
+                        }
+                        let mut idents = HashSet::new();
+                        self.collect_identifiers(&other.value, &mut idents);
+                        idents.contains(&name)
+                    });
+                    if !used_in_body.contains(&name) && !used_by_sibling {
                         warnings.push(LintWarning {
                             rule: "unused-let-binding",
                             message: format!("Variable '{}' declared in let-block is never referenced in body", name),
@@ -141,11 +158,13 @@ impl Linter {
             }
             Expr::AttrSet { entries, .. } => {
                 for e in entries {
+                    self.collect_attr_path(&e.path, idents);
                     self.collect_identifiers(&e.value, idents);
                 }
             }
             Expr::LetIn { bindings, body } => {
                 for b in bindings {
+                    self.collect_attr_path(&b.path, idents);
                     self.collect_identifiers(&b.value, idents);
                 }
                 self.collect_identifiers(body, idents);
@@ -159,16 +178,43 @@ impl Linter {
                 self.collect_identifiers(then_branch, idents);
                 self.collect_identifiers(else_branch, idents);
             }
-            Expr::Select { expr, default, .. } => {
+            Expr::Select { expr, attr_path, default } => {
                 self.collect_identifiers(expr, idents);
+                self.collect_attr_path(attr_path, idents);
                 if let Some(d) = default {
                     self.collect_identifiers(d, idents);
                 }
             }
-            Expr::HasAttr { expr, .. } => {
+            Expr::HasAttr { expr, path } => {
+                self.collect_identifiers(expr, idents);
+                self.collect_attr_path(path, idents);
+            }
+            Expr::Lambda { pattern, body } => {
+                if let Pattern::Formals { args, .. } = pattern {
+                    for (_, default) in args {
+                        if let Some(d) = default {
+                            self.collect_identifiers(d, idents);
+                        }
+                    }
+                }
+                self.collect_identifiers(body, idents);
+            }
+            Expr::Unary { expr, .. } => {
                 self.collect_identifiers(expr, idents);
             }
-            _ => {}
+            Expr::With { env, body } | Expr::Assert { cond: env, body } => {
+                self.collect_identifiers(env, idents);
+                self.collect_identifiers(body, idents);
+            }
+            Expr::Lit(_) => {}
+        }
+    }
+
+    fn collect_attr_path(&self, path: &[AttrName], idents: &mut HashSet<String>) {
+        for name in path {
+            if let AttrName::Dynamic(e) = name {
+                self.collect_identifiers(e, idents);
+            }
         }
     }
 }
