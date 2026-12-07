@@ -69,6 +69,86 @@ impl Evaluator {
         }
     }
 
+    /// Applies a function value (lambda or builtin) to an argument value.
+    /// The argument may be an unevaluated thunk; lambdas keep it lazy.
+    pub fn apply_value(&self, func: Value, arg_thunk: Value) -> Result<Value, String> {
+        let func_val = self.force(&func)?;
+        match func_val {
+            Value::Lambda {
+                pattern,
+                body,
+                captured_scope,
+            } => {
+                let call_scope = captured_scope.child();
+
+                match pattern {
+                    Pattern::Simple(name) => {
+                        call_scope.insert(name, arg_thunk);
+                    }
+                    Pattern::Formals {
+                        args,
+                        ellipsis,
+                        binding,
+                    } => {
+                        if let Some(bind_name) = binding {
+                            call_scope.insert(bind_name, arg_thunk.clone());
+                        }
+                        let forced_arg = self.force(&arg_thunk)?;
+                        if let Value::Attrs(arg_attrs) = forced_arg {
+                            if !ellipsis {
+                                if let Some(extra) = arg_attrs
+                                    .keys()
+                                    .find(|k| !args.iter().any(|(name, _)| name == *k))
+                                {
+                                    return Err(format!(
+                                        "Function called with unexpected argument '{}'",
+                                        extra
+                                    ));
+                                }
+                            }
+                            for (formal_name, default_expr) in args {
+                                if let Some(val) = arg_attrs.get(&formal_name) {
+                                    call_scope.insert(formal_name, val.clone());
+                                } else if let Some(def) = default_expr {
+                                    // Defaults are evaluated in the function's
+                                    // own scope, so they can refer to other
+                                    // formals and to the `@` binding.
+                                    let def_thunk =
+                                        Value::thunk(def, call_scope.clone());
+                                    call_scope.insert(formal_name, def_thunk);
+                                } else {
+                                    return Err(format!(
+                                        "Missing mandatory argument '{}' in function call",
+                                        formal_name
+                                    ));
+                                }
+                            }
+                        } else {
+                            return Err("Function expects attribute set argument".to_string());
+                        }
+                    }
+                }
+
+                self.eval(&body, &call_scope)
+            }
+            Value::Builtin { name, arity, mut args } => {
+                let forced_arg = self.force(&arg_thunk)?;
+                args.push(forced_arg);
+                if args.len() >= arity {
+                    call_builtin(
+                        &name,
+                        &args,
+                        &|v: &Value| self.force(v),
+                        &|f: &Value, x: Value| self.apply_value(f.clone(), x),
+                    )
+                } else {
+                    Ok(Value::Builtin { name, arity, args })
+                }
+            }
+            other => Err(format!("Attempt to call non-function: {}", other.type_of())),
+        }
+    }
+
     pub fn eval(&self, expr: &Expr, scope: &Scope) -> Result<Value, String> {
         match expr {
             Expr::Lit(lit) => Ok(match lit {
@@ -148,76 +228,8 @@ impl Evaluator {
 
             Expr::Apply { func, arg } => {
                 let func_val = self.force(&self.eval(func, scope)?)?;
-                match func_val {
-                    Value::Lambda {
-                        pattern,
-                        body,
-                        captured_scope,
-                    } => {
-                        let call_scope = captured_scope.child();
-                        let arg_thunk = Value::thunk(*arg.clone(), scope.clone());
-
-                        match pattern {
-                            Pattern::Simple(name) => {
-                                call_scope.insert(name, arg_thunk);
-                            }
-                            Pattern::Formals {
-                                args,
-                                ellipsis,
-                                binding,
-                            } => {
-                                if let Some(bind_name) = binding {
-                                    call_scope.insert(bind_name, arg_thunk.clone());
-                                }
-                                let forced_arg = self.force(&arg_thunk)?;
-                                if let Value::Attrs(arg_attrs) = forced_arg {
-                                    if !ellipsis {
-                                        if let Some(extra) = arg_attrs
-                                            .keys()
-                                            .find(|k| !args.iter().any(|(name, _)| name == *k))
-                                        {
-                                            return Err(format!(
-                                                "Function called with unexpected argument '{}'",
-                                                extra
-                                            ));
-                                        }
-                                    }
-                                    for (formal_name, default_expr) in args {
-                                        if let Some(val) = arg_attrs.get(&formal_name) {
-                                            call_scope.insert(formal_name, val.clone());
-                                        } else if let Some(def) = default_expr {
-                                            // Defaults are evaluated in the function's
-                                            // own scope, so they can refer to other
-                                            // formals and to the `@` binding.
-                                            let def_thunk =
-                                                Value::thunk(def, call_scope.clone());
-                                            call_scope.insert(formal_name, def_thunk);
-                                        } else {
-                                            return Err(format!(
-                                                "Missing mandatory argument '{}' in function call",
-                                                formal_name
-                                            ));
-                                        }
-                                    }
-                                } else {
-                                    return Err("Function expects attribute set argument".to_string());
-                                }
-                            }
-                        }
-
-                        self.eval(&body, &call_scope)
-                    }
-                    Value::Builtin { name, arity, mut args } => {
-                        let forced_arg = self.force(&self.eval(arg, scope)?)?;
-                        args.push(forced_arg);
-                        if args.len() >= arity {
-                            call_builtin(&name, &args, &|v: &Value| self.force(v))
-                        } else {
-                            Ok(Value::Builtin { name, arity, args })
-                        }
-                    }
-                    other => Err(format!("Attempt to call non-function: {}", other.type_of())),
-                }
+                let arg_thunk = Value::thunk(*arg.clone(), scope.clone());
+                self.apply_value(func_val, arg_thunk)
             }
 
             Expr::BinOp { op, left, right } => {
