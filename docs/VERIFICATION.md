@@ -64,6 +64,15 @@ The pure Nix test framework (`tests/nix/test_runner.nix`) evaluates test cases h
 | **Specs** | `test_database.nix`, `test_slsa.nix`, `test_sbom.nix`, `test_cve.nix` | AST schema diffs, zero-downtime DDL, SLSA in-toto statements, CycloneDX 1.5 SBOM, CVE vulnerability gate |
 | **Regression** | `test_regression.nix` | Bug reproductions and edge cases discovered during system development |
 
+To run every suite with the real Nix evaluator (only `nix-instantiate` is needed, no daemon or store writes):
+
+```bash
+scripts/run_nix_tests.sh                 # all suites
+scripts/run_nix_tests.sh test_sha256.nix # one suite
+```
+
+Each suite prints `[PASS]`, `[FAIL]` (with the failing case names) or `[ERROR]` (with the evaluator's error message). The script exits non-zero if any suite does not pass.
+
 ---
 
 ## 2. Rust Engine Integration and Simulation Suites
