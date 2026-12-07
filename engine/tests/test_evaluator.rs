@@ -653,3 +653,40 @@ fn test_eval_seq_deep_seq() {
         assert_eq!(eval_nix_source(src).err().as_deref(), Some(msg), "{}", src);
     }
 }
+
+// builtins.tryEval was missing, so tests/nix/test_modules.nix could not
+// check that bad option values are rejected. Expected values are from
+// nix-instantiate --eval --strict.
+#[test]
+fn test_eval_try_eval() {
+    let cases = [
+        ("builtins.tryEval 1", "{ success = true; value = 1; }"),
+        (r#"builtins.tryEval (throw "x")"#, "{ success = false; value = false; }"),
+        ("builtins.tryEval (assert false; 1)", "{ success = false; value = false; }"),
+        (r#"(builtins.tryEval { a = throw "lazy"; }).success"#, "true"),
+        // A thunk that threw must throw again when forced a second time.
+        (
+            r#"let x = throw "again"; in [ (builtins.tryEval x).success (builtins.tryEval x).success ]"#,
+            "[ false false ]",
+        ),
+        (
+            r#"builtins.map (v: (builtins.tryEval (if v > 1 then throw "big" else v)).success) [ 1 2 ]"#,
+            "[ true false ]",
+        ),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    // Only throw and assert are catchable; abort and other errors propagate.
+    for src in [
+        r#"builtins.tryEval [ (throw "lazy") ]"#,
+        r#"builtins.tryEval (abort "fatal")"#,
+        r#"builtins.tryEval (1 + "a")"#,
+        "builtins.tryEval ({ }.missing)",
+    ] {
+        assert!(eval_nix_source(src).is_err(), "{} should fail", src);
+    }
+}
