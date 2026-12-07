@@ -29,7 +29,9 @@ rec {
         ++ (if l.memoryMaxBytes != null then [ "MemoryMax=${toString l.memoryMaxBytes}" ] else [])
         ++ [ "MemorySwapMax=${toString l.memorySwapMax}" "IOWeight=${toString l.ioWeight}" ];
     in
-    builtins.filter (e: !builtins.match ".*=$" e) entries;
+    # Drop directives with an empty value (e.g. CPUQuota= when the quota is "max").
+    # builtins.match returns null or a list, never a Boolean, so test against null.
+    builtins.filter (e: builtins.match ".*=$" e == null) entries;
 
   # Synthesizes raw cgroup v2 file writes for a cgroup path:
   # e.g. /sys/fs/cgroup/praxis/<name>
