@@ -6,8 +6,9 @@ use super::value::Value;
 
 pub fn builtin_arity(name: &str) -> usize {
     match name {
-        "substring" => 3,
+        "substring" | "foldl'" => 3,
         "elemAt" | "hasAttr" | "concatStringsSep" => 2,
+        "map" | "filter" | "genList" | "all" | "any" | "concatMap" => 2,
         _ => 1,
     }
 }
@@ -15,6 +16,23 @@ pub fn builtin_arity(name: &str) -> usize {
 /// Forces a lazily evaluated value (list elements and attribute values are
 /// stored as thunks until something needs them).
 pub type Force<'a> = &'a dyn Fn(&Value) -> Result<Value, String>;
+
+/// Applies a function value (lambda or builtin) to one argument.
+pub type Apply<'a> = &'a dyn Fn(&Value, Value) -> Result<Value, String>;
+
+fn list_arg<'v>(name: &str, val: &'v Value) -> Result<&'v Vec<Value>, String> {
+    match val {
+        Value::List(items) => Ok(items),
+        other => Err(format!("builtins.{}: expected a list but found {}", name, other.type_of())),
+    }
+}
+
+fn bool_result(name: &str, val: Value) -> Result<bool, String> {
+    match val {
+        Value::Bool(b) => Ok(b),
+        other => Err(format!("builtins.{}: predicate returned {} instead of a bool", name, other.type_of())),
+    }
+}
 
 /// Nix `toString` coercion: lists are space-separated, `true` is "1",
 /// `false` and `null` are "", and sets/functions cannot be coerced.
@@ -35,8 +53,71 @@ fn coerce_to_string(val: &Value, force: Force) -> Result<String, String> {
     }
 }
 
-pub fn call_builtin(name: &str, args: &[Value], force: Force) -> Result<Value, String> {
+pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> Result<Value, String> {
     match name {
+        "map" => {
+            let items = list_arg(name, &args[1])?;
+            let mapped = items
+                .iter()
+                .map(|item| apply(&args[0], item.clone()))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Value::List(mapped))
+        }
+        "filter" => {
+            let items = list_arg(name, &args[1])?;
+            let mut kept = Vec::new();
+            for item in items {
+                if bool_result(name, force(&apply(&args[0], item.clone())?)?)? {
+                    kept.push(item.clone());
+                }
+            }
+            Ok(Value::List(kept))
+        }
+        "foldl'" => {
+            let items = list_arg(name, &args[2])?;
+            let mut acc = args[1].clone();
+            for item in items {
+                let partial = apply(&args[0], acc)?;
+                acc = force(&apply(&partial, item.clone())?)?;
+            }
+            Ok(acc)
+        }
+        "genList" => match &args[1] {
+            Value::Int(n) if *n >= 0 => {
+                let items = (0..*n)
+                    .map(|i| apply(&args[0], Value::Int(i)))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Value::List(items))
+            }
+            Value::Int(n) => Err(format!("builtins.genList: cannot create list of size {}", n)),
+            other => Err(format!("builtins.genList: expected an integer but found {}", other.type_of())),
+        },
+        "all" | "any" => {
+            let items = list_arg(name, &args[1])?;
+            let want = name == "any";
+            for item in items {
+                if bool_result(name, force(&apply(&args[0], item.clone())?)?)? == want {
+                    return Ok(Value::Bool(want));
+                }
+            }
+            Ok(Value::Bool(!want))
+        }
+        "concatMap" => {
+            let items = list_arg(name, &args[1])?;
+            let mut out = Vec::new();
+            for item in items {
+                match force(&apply(&args[0], item.clone())?)? {
+                    Value::List(part) => out.extend(part),
+                    other => {
+                        return Err(format!(
+                            "builtins.concatMap: function returned {} instead of a list",
+                            other.type_of()
+                        ))
+                    }
+                }
+            }
+            Ok(Value::List(out))
+        }
         "length" => {
             if let Some(Value::List(l)) = args.first() {
                 Ok(Value::Int(l.len() as i64))
@@ -182,7 +263,8 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "length", "elemAt", "head", "tail", "attrNames", "attrValues",
         "hasAttr", "stringLength", "substring", "concatStringsSep",
         "isAttrs", "isList", "isString", "isInt", "isBool", "isFunction",
-        "typeOf", "toString",
+        "typeOf", "toString", "map", "filter", "foldl'", "genList", "all",
+        "any", "concatMap",
     ];
     for b in builtins {
         map.insert(
