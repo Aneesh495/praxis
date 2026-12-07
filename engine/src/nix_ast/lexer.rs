@@ -155,7 +155,9 @@ impl<'a> Lexer<'a> {
         if ch.is_alphabetic() || ch == '_' {
             let mut ident = String::new();
             while let Some(c) = self.peek() {
-                if c.is_alphanumeric() || c == '_' || c == '-' {
+                // Nix identifiers match [a-zA-Z_][a-zA-Z0-9_'-]*, so primes such
+                // as foldl' or acc' are part of the name.
+                if c.is_alphanumeric() || c == '_' || c == '-' || c == '\'' {
                     ident.push(c);
                     self.advance();
                 } else {
