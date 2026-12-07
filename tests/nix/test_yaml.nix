@@ -31,4 +31,18 @@ runner.runSuite "yaml" [
     builtins.match ".*- alpha.*" res != null &&
     builtins.match ".*- beta.*" res != null
   ))
+
+  (runner.testCase "yaml_scalar_quoting" (_:
+    !yaml.needsQuotes "praxis" &&
+    !yaml.needsQuotes "plain value" &&
+    yaml.needsQuotes "" &&
+    yaml.needsQuotes "true" &&
+    yaml.needsQuotes "key: value" &&
+    yaml.needsQuotes "{inline}" &&
+    yaml.needsQuotes "[1, 2]" &&
+    yaml.needsQuotes "a|b" &&
+    yaml.needsQuotes "*anchor" &&
+    yaml.needsQuotes "why?" &&
+    yaml.toYAML { image = "nginx:1.25"; } == "image: \"nginx:1.25\"\n"
+  ))
 ]
