@@ -294,10 +294,12 @@ impl Parser {
     }
 
     fn parse_select(&mut self) -> Result<Expr, String> {
-        let mut expr = self.parse_primary()?;
+        let expr = self.parse_primary()?;
 
+        // Collect the whole attribute path (`a.b.c`) into one Select so that an
+        // `or` default covers every segment, as in Nix.
+        let mut path = Vec::new();
         while self.match_token(&Token::Dot) {
-            let mut path = Vec::new();
             match self.peek().clone() {
                 Token::Ident(id) => {
                     self.advance();
@@ -333,19 +335,26 @@ impl Parser {
                 }
             }
 
-            let mut default = None;
-            if self.match_token(&Token::Or) {
-                default = Some(Box::new(self.parse_primary()?));
-            }
-
-            expr = Expr::Select {
-                expr: Box::new(expr),
-                attr_path: path,
-                default,
-            };
         }
 
-        Ok(expr)
+        if path.is_empty() {
+            return Ok(expr);
+        }
+
+        // `a.b or default`: Nix spells the fallback with the `or` keyword,
+        // which the lexer emits as an identifier. `||` (Token::Or) is the
+        // boolean operator and must be left for parse_binary.
+        let mut default = None;
+        if matches!(self.peek(), Token::Ident(id) if id == "or") {
+            self.advance();
+            default = Some(Box::new(self.parse_select()?));
+        }
+
+        Ok(Expr::Select {
+            expr: Box::new(expr),
+            attr_path: path,
+            default,
+        })
     }
 
     fn parse_primary(&mut self) -> Result<Expr, String> {
