@@ -529,3 +529,31 @@ fn test_eval_replace_strings() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+// &&, || and -> evaluated both operands eagerly, so a guarded expression such
+// as `false && (builtins.head 1 == 1)` failed instead of short-circuiting.
+// Expected values were taken from nix-instantiate --eval --strict.
+#[test]
+fn test_eval_short_circuit_boolean_operators() {
+    let cases = [
+        ("false && (builtins.head 1 == 1)", "false"),
+        ("true || (builtins.head 1 == 1)", "true"),
+        ("false -> (builtins.head 1 == 1)", "true"),
+        ("false && 1", "false"),
+        ("true || 1", "true"),
+        ("false -> 1", "true"),
+        ("true && false", "false"),
+        ("false || true", "true"),
+        ("true -> false", "false"),
+        ("false -> true", "true"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in ["1 && true", "true && 1", "1 || true", "false || 1", "true -> 1"] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
