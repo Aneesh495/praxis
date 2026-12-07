@@ -64,3 +64,27 @@ fn test_eval_builtins() {
         panic!("Expected substring 'prax'");
     }
 }
+
+#[test]
+fn test_eval_nested_attr_paths() {
+    let cases = [
+        ("{ a.b = 1; }.a.b", 1),
+        ("let s = { a.b = 1; a.c = 2; }; in s.a.b + s.a.c", 3),
+        ("{ x.y.z = 4; x.w = 5; }.x.y.z", 4),
+        ("rec { cfg.port = 80; out = cfg.port + 1; }.out", 81),
+        ("let net.port = 22; in net.port", 22),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src).unwrap_or_else(|e| panic!("{}: {}", src, e)) {
+            Value::Int(n) => assert_eq!(n, expected, "source: {}", src),
+            other => panic!("{}: expected an int, got {}", src, other.to_string_repr()),
+        }
+    }
+}
+
+#[test]
+fn test_eval_conflicting_attr_paths_are_rejected() {
+    assert!(eval_nix_source("{ a = 1; a.b = 2; }").is_err());
+    assert!(eval_nix_source("{ a.b = 1; a.b = 2; }").is_err());
+    assert!(eval_nix_source("{ a = 1; a = 2; }").is_err());
+}
