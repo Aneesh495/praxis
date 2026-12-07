@@ -113,3 +113,37 @@ fn test_eval_conflicting_attr_paths_are_rejected() {
     assert!(eval_nix_source("{ a.b = 1; a.b = 2; }").is_err());
     assert!(eval_nix_source("{ a = 1; a = 2; }").is_err());
 }
+
+fn eval_str(src: &str) -> String {
+    eval_nix_source(src)
+        .unwrap_or_else(|e| panic!("eval of {:?} failed: {}", src, e))
+        .to_string_repr()
+}
+
+#[test]
+fn test_eval_logical_or_after_attr_select() {
+    // `||` after an attribute selection is boolean OR, not a select default.
+    let src = "let v = { a = false; }; in v.a || true";
+    assert_eq!(eval_str(src), "true");
+
+    let src = "let v = { a = true; }; in !v.a || !v.a";
+    assert_eq!(eval_str(src), "false");
+
+    let src = "let t = { check = x: x == 1; }; u = { check = x: x == 2; }; in t.check 2 || u.check 2";
+    assert_eq!(eval_str(src), "true");
+}
+
+#[test]
+fn test_eval_select_or_default() {
+    let src = "let v = { b = 1; }; in v.a or 7";
+    assert_eq!(eval_str(src), "7");
+
+    let src = "let v = { a = 3; }; in v.a or 7";
+    assert_eq!(eval_str(src), "3");
+
+    let src = "let v = { }; d = { x = 5; }; in v.a.b or d.x";
+    assert_eq!(eval_str(src), "5");
+
+    let src = "let v = { a = false; }; in (v.a or true) || false";
+    assert_eq!(eval_str(src), "false");
+}
