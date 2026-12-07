@@ -591,3 +591,38 @@ fn test_eval_to_json() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+// Nix binds map, removeAttrs, isNull, throw, abort, baseNameOf and dirOf in
+// the global scope; praxis only had toString and import, so lib code using a
+// bare `throw` failed with "Undefined variable". Expected values are from
+// nix-instantiate --eval --strict.
+#[test]
+fn test_eval_global_builtins() {
+    let cases = [
+        ("map (x: x + 1) [ 1 2 ]", "[ 2 3 ]"),
+        (r#"removeAttrs { a = 1; b = 2; } [ "a" ]"#, "{ b = 2; }"),
+        ("isNull null", "true"),
+        ("isNull 0", "false"),
+        ("builtins.isNull null", "true"),
+        (r#"baseNameOf "/a/b.nix""#, r#""b.nix""#),
+        (r#"baseNameOf "/a/b/""#, r#""b""#),
+        (r#"baseNameOf """#, r#""""#),
+        (r#"dirOf "/a/b.nix""#, r#""/a""#),
+        (r#"dirOf "a/b/""#, r#""a/b""#),
+        (r#"dirOf "b""#, r#"".""#),
+        (r#"dirOf "/a""#, r#""/""#),
+        (r#"(x: if x then 1 else throw "bad") true"#, "1"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    let err = eval_nix_source(r#"throw "boom""#).err().expect("should fail");
+    assert_eq!(err, "throw: boom");
+    let err = eval_nix_source(r#"builtins.throw "boom""#).err().expect("should fail");
+    assert_eq!(err, "throw: boom");
+    let err = eval_nix_source(r#"abort "boom""#).err().expect("should fail");
+    assert_eq!(err, "evaluation aborted with the following error message: 'boom'");
+}

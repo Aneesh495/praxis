@@ -4,6 +4,15 @@
 use std::collections::BTreeMap;
 use super::value::Value;
 
+/// Prefix of the error raised by `throw`, so callers can tell a deliberate
+/// throw apart from other evaluation errors.
+pub const THROW_PREFIX: &str = "throw: ";
+
+/// Builtins that Nix also binds in the global scope, without `builtins.`.
+pub const GLOBAL_BUILTINS: &[&str] = &[
+    "toString", "import", "map", "removeAttrs", "isNull", "throw", "abort", "baseNameOf", "dirOf",
+];
+
 pub fn builtin_arity(name: &str) -> usize {
     match name {
         "substring" | "foldl'" | "replaceStrings" => 3,
@@ -528,6 +537,31 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
         "isInt" => Ok(Value::Bool(matches!(args.first(), Some(Value::Int(_))))),
         "isBool" => Ok(Value::Bool(matches!(args.first(), Some(Value::Bool(_))))),
         "isFunction" => Ok(Value::Bool(matches!(args.first(), Some(Value::Lambda { .. }) | Some(Value::Builtin { .. })))),
+        "isNull" => Ok(Value::Bool(matches!(args.first(), Some(Value::Null)))),
+        "throw" => {
+            let msg = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.throw: {}", e))?;
+            Err(format!("{}{}", THROW_PREFIX, msg))
+        }
+        "abort" => {
+            let msg = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.abort: {}", e))?;
+            Err(format!("evaluation aborted with the following error message: '{}'", msg))
+        }
+        "baseNameOf" => {
+            let s = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.baseNameOf: {}", e))?;
+            let trimmed = s.strip_suffix('/').unwrap_or(&s);
+            Ok(Value::Str(match trimmed.rfind('/') {
+                Some(pos) => trimmed[pos + 1..].to_string(),
+                None => trimmed.to_string(),
+            }))
+        }
+        "dirOf" => {
+            let s = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.dirOf: {}", e))?;
+            Ok(Value::Str(match s.rfind('/') {
+                Some(0) => "/".to_string(),
+                Some(pos) => s[..pos].to_string(),
+                None => ".".to_string(),
+            }))
+        }
         "typeOf" => {
             if let Some(val) = args.first() {
                 Ok(Value::Str(val.type_of().to_string()))
@@ -557,6 +591,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "typeOf", "toString", "map", "filter", "foldl'", "genList", "all",
         "any", "concatMap", "elem", "concatLists", "sort",
         "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
+        "isNull", "throw", "abort", "baseNameOf", "dirOf",
     ];
     for b in builtins {
         map.insert(
