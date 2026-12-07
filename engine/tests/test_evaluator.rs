@@ -171,3 +171,28 @@ fn test_eval_has_attr_operator() {
         }
     }
 }
+
+// Regression: builtins received list elements as unevaluated thunks.
+// concatStringsSep rejected any literal list ("list element is not a
+// string") and toString printed "[ <THUNK> <THUNK> ]". toString also used
+// the debug representation instead of Nix's coercion rules.
+#[test]
+fn test_eval_builtins_force_list_elements() {
+    let cases = [
+        ("builtins.concatStringsSep \",\" [ \"a\" \"b\" ]", "a,b"),
+        ("let l = [ \"x\" ]; in builtins.concatStringsSep \"\" (l ++ [ \"y\" ])", "xy"),
+        ("builtins.toString [ 1 2 ]", "1 2"),
+        ("toString [ 1 [ \"a\" null ] true ]", "1 a  1"),
+        ("toString true", "1"),
+        ("toString false", ""),
+        ("toString null", ""),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(Value::Str(s)) => assert_eq!(s, expected, "{}", src),
+            other => panic!("{}: expected string, got {:?}", src, other.map(|v| v.to_string_repr())),
+        }
+    }
+    assert!(eval_nix_source("toString { }").is_err(), "a set cannot be coerced");
+    assert!(eval_nix_source("builtins.concatStringsSep \",\" [ \"a\" 1 ]").is_err());
+}
