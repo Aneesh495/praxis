@@ -2,6 +2,7 @@
 // Evaluator: Nix Standard Library Builtins (builtins.*)
 
 use std::collections::BTreeMap;
+use super::arith::{self, as_float_pair};
 use super::regex::run_match;
 use super::value::Value;
 
@@ -32,6 +33,7 @@ pub fn builtin_arity(name: &str) -> usize {
         "elem" | "sort" => 2,
         "seq" | "deepSeq" => 2,
         "match" => 2,
+        "add" | "sub" | "mul" | "div" | "lessThan" | "bitAnd" | "bitOr" | "bitXor" => 2,
         "mapAttrs" | "removeAttrs" => 2,
         _ => 1,
     }
@@ -578,6 +580,28 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
                 None => Value::Null,
             })
         }
+        "add" => arith::add(&args[0], &args[1]).map_err(|e| format!("builtins.add: {}", e)),
+        "sub" => arith::sub(&args[0], &args[1]).map_err(|e| format!("builtins.sub: {}", e)),
+        "mul" => arith::mul(&args[0], &args[1]).map_err(|e| format!("builtins.mul: {}", e)),
+        "div" => arith::div(&args[0], &args[1]).map_err(|e| format!("builtins.div: {}", e)),
+        "lessThan" => match (&args[0], &args[1]) {
+            (Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a < b)),
+            (Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a < b)),
+            (a, b) => match as_float_pair(a, b) {
+                Some((x, y)) => Ok(Value::Bool(x < y)),
+                None => Err(format!("builtins.lessThan: cannot compare {} with {}", a.type_of(), b.type_of())),
+            },
+        },
+        "bitAnd" | "bitOr" | "bitXor" => match (&args[0], &args[1]) {
+            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(match name {
+                "bitAnd" => a & b,
+                "bitOr" => a | b,
+                _ => a ^ b,
+            })),
+            (Value::Int(_), other) | (other, _) => {
+                Err(format!("builtins.{}: expected an integer but found {}", name, other.type_of()))
+            }
+        },
         "isNull" => Ok(Value::Bool(matches!(args.first(), Some(Value::Null)))),
         "throw" => {
             let msg = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.throw: {}", e))?;
@@ -634,6 +658,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
         "isNull", "throw", "abort", "baseNameOf", "dirOf",
         "seq", "deepSeq", "tryEval", "match", "isFloat",
+        "add", "sub", "mul", "div", "lessThan", "bitAnd", "bitOr", "bitXor",
     ];
     for b in builtins {
         map.insert(
