@@ -9,6 +9,9 @@ pub struct Parser {
     pos: usize,
 }
 
+/// Binding power of `?` (above `++`, below function application).
+const HAS_ATTR_PREC: u8 = 11;
+
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
         Self { tokens, pos: 0 }
@@ -207,6 +210,21 @@ impl Parser {
         let mut left = self.parse_unary()?;
 
         loop {
+            // `?` takes an attribute path on its right (`s ? a.b`), so the
+            // names must not be evaluated as variables.
+            if self.check(&Token::Question) {
+                if HAS_ATTR_PREC < min_prec {
+                    break;
+                }
+                self.advance();
+                let path = self.parse_has_attr_path()?;
+                left = Expr::HasAttr {
+                    expr: Box::new(left),
+                    path,
+                };
+                continue;
+            }
+
             let (op, prec, is_right) = match self.peek() {
                 Token::Implies => (BinaryOp::Implies, 1, true),
                 Token::Or => (BinaryOp::Or, 2, false),
@@ -223,7 +241,6 @@ impl Parser {
                 Token::Multiply => (BinaryOp::Mul, 9, false),
                 Token::Divide => (BinaryOp::Div, 9, false),
                 Token::Concat => (BinaryOp::Concat, 10, false),
-                Token::Question => (BinaryOp::HasAttr, 11, false),
                 _ => break,
             };
 
@@ -242,6 +259,32 @@ impl Parser {
         }
 
         Ok(left)
+    }
+
+    fn parse_has_attr_path(&mut self) -> Result<Vec<String>, String> {
+        let mut path = Vec::new();
+        loop {
+            match self.peek().clone() {
+                Token::Ident(id) => {
+                    self.advance();
+                    path.push(id);
+                }
+                Token::Str(s) => {
+                    self.advance();
+                    path.push(s);
+                }
+                Token::InterpStr(parts) => {
+                    self.advance();
+                    path.push(raw_string(&parts));
+                }
+                other => {
+                    return Err(format!("Expected attribute name after '?', found {:?}", other));
+                }
+            }
+            if !self.match_token(&Token::Dot) {
+                return Ok(path);
+            }
+        }
     }
 
     fn parse_unary(&mut self) -> Result<Expr, String> {
