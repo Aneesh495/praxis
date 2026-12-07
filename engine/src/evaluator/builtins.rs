@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use super::arith::{self, as_float_pair};
 use super::regex::run_match;
 use super::value::Value;
+use crate::nix_ast::ast::Pattern;
 
 /// Prefix of the error raised by `throw`, so callers can tell a deliberate
 /// throw apart from other evaluation errors.
@@ -33,6 +34,7 @@ pub fn builtin_arity(name: &str) -> usize {
         "elem" | "sort" => 2,
         "seq" | "deepSeq" => 2,
         "match" => 2,
+        "getAttr" | "catAttrs" | "intersectAttrs" => 2,
         "add" | "sub" | "mul" | "div" | "lessThan" | "bitAnd" | "bitOr" | "bitXor" => 2,
         "mapAttrs" | "removeAttrs" => 2,
         _ => 1,
@@ -94,6 +96,13 @@ fn attrs_arg<'v>(name: &str, val: &'v Value) -> Result<&'v BTreeMap<String, Valu
     match val {
         Value::Attrs(attrs) => Ok(attrs),
         other => Err(format!("builtins.{}: expected a set but found {}", name, other.type_of())),
+    }
+}
+
+fn string_arg<'v>(name: &str, val: &'v Value) -> Result<&'v String, String> {
+    match val {
+        Value::Str(s) => Ok(s),
+        other => Err(format!("builtins.{}: expected a string but found {}", name, other.type_of())),
     }
 }
 
@@ -602,6 +611,41 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
                 Err(format!("builtins.{}: expected an integer but found {}", name, other.type_of()))
             }
         },
+        "getAttr" => {
+            let key = string_arg(name, &args[0])?;
+            attrs_arg(name, &args[1])?
+                .get(key)
+                .cloned()
+                .ok_or_else(|| format!("builtins.getAttr: attribute '{}' missing", key))
+        }
+        "catAttrs" => {
+            // Elements without the attribute are skipped; the collected
+            // values stay unforced.
+            let key = string_arg(name, &args[0])?;
+            let mut out = Vec::new();
+            for item in list_arg(name, &args[1])? {
+                if let Some(v) = attrs_arg(name, &force(item)?)?.get(key) {
+                    out.push(v.clone());
+                }
+            }
+            Ok(Value::List(out))
+        }
+        "intersectAttrs" => {
+            // The attributes of the second set whose names also occur in the first.
+            let names = attrs_arg(name, &args[0])?;
+            let attrs = attrs_arg(name, &args[1])?;
+            Ok(Value::Attrs(
+                attrs.iter().filter(|(k, _)| names.contains_key(*k)).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            ))
+        }
+        "functionArgs" => match &args[0] {
+            // Formal argument names mapped to whether they have a default.
+            Value::Lambda { pattern: Pattern::Formals { args: formals, .. }, .. } => Ok(Value::Attrs(
+                formals.iter().map(|(arg, default)| (arg.clone(), Value::Bool(default.is_some()))).collect(),
+            )),
+            Value::Lambda { .. } | Value::Builtin { .. } => Ok(Value::Attrs(BTreeMap::new())),
+            other => Err(format!("builtins.functionArgs: expected a function but found {}", other.type_of())),
+        },
         "isNull" => Ok(Value::Bool(matches!(args.first(), Some(Value::Null)))),
         "throw" => {
             let msg = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.throw: {}", e))?;
@@ -658,6 +702,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
         "isNull", "throw", "abort", "baseNameOf", "dirOf",
         "seq", "deepSeq", "tryEval", "match", "isFloat",
+        "getAttr", "catAttrs", "intersectAttrs", "functionArgs",
         "add", "sub", "mul", "div", "lessThan", "bitAnd", "bitOr", "bitXor",
     ];
     for b in builtins {
