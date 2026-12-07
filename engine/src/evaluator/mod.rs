@@ -3,6 +3,7 @@
 
 pub mod builtins;
 pub mod eval;
+pub mod regex;
 pub mod scope;
 pub mod value;
 

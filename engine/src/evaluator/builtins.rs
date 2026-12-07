@@ -2,6 +2,7 @@
 // Evaluator: Nix Standard Library Builtins (builtins.*)
 
 use std::collections::BTreeMap;
+use super::regex::run_match;
 use super::value::Value;
 
 /// Prefix of the error raised by `throw`, so callers can tell a deliberate
@@ -30,6 +31,7 @@ pub fn builtin_arity(name: &str) -> usize {
         "map" | "filter" | "genList" | "all" | "any" | "concatMap" => 2,
         "elem" | "sort" => 2,
         "seq" | "deepSeq" => 2,
+        "match" => 2,
         "mapAttrs" | "removeAttrs" => 2,
         _ => 1,
     }
@@ -555,6 +557,22 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
             deep_force(&args[0], force)?;
             Ok(args[1].clone())
         }
+        "match" => {
+            let (pattern, text) = match (&args[0], &args[1]) {
+                (Value::Str(p), Value::Str(t)) => (p, t),
+                (Value::Str(_), other) => {
+                    return Err(format!("builtins.match: expected a string but found {}", other.type_of()))
+                }
+                (other, _) => {
+                    return Err(format!("builtins.match: expected a string regex but found {}", other.type_of()))
+                }
+            };
+            let found = run_match(pattern, text).map_err(|e| format!("builtins.match: {}", e))?;
+            Ok(match found {
+                Some(groups) => Value::List(groups.into_iter().map(|g| g.map_or(Value::Null, Value::Str)).collect()),
+                None => Value::Null,
+            })
+        }
         "isNull" => Ok(Value::Bool(matches!(args.first(), Some(Value::Null)))),
         "throw" => {
             let msg = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.throw: {}", e))?;
@@ -610,7 +628,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "any", "concatMap", "elem", "concatLists", "sort",
         "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
         "isNull", "throw", "abort", "baseNameOf", "dirOf",
-        "seq", "deepSeq", "tryEval",
+        "seq", "deepSeq", "tryEval", "match",
     ];
     for b in builtins {
         map.insert(
