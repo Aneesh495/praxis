@@ -13,7 +13,9 @@ rec {
     in
     str == "" ||
     str == "true" || str == "false" || str == "yes" || str == "no" || str == "null" ||
-    builtins.any (char: builtins.match (".*" + char + ".*") str != null) specials;
+    # Plain substring test: building a regex from these characters breaks,
+    # because "{" is rejected by builtins.match and "|" or "*" change its meaning.
+    builtins.any (char: builtins.replaceStrings [ char ] [ "" ] str != str) specials;
 
   # Formats a scalar value into valid YAML string
   formatScalar = val:
