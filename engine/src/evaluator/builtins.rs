@@ -12,7 +12,30 @@ pub fn builtin_arity(name: &str) -> usize {
     }
 }
 
-pub fn call_builtin(name: &str, args: &[Value]) -> Result<Value, String> {
+/// Forces a lazily evaluated value (list elements and attribute values are
+/// stored as thunks until something needs them).
+pub type Force<'a> = &'a dyn Fn(&Value) -> Result<Value, String>;
+
+/// Nix `toString` coercion: lists are space-separated, `true` is "1",
+/// `false` and `null` are "", and sets/functions cannot be coerced.
+fn coerce_to_string(val: &Value, force: Force) -> Result<String, String> {
+    match force(val)? {
+        Value::Str(s) => Ok(s),
+        Value::Int(n) => Ok(n.to_string()),
+        Value::Bool(true) => Ok("1".to_string()),
+        Value::Bool(false) | Value::Null => Ok(String::new()),
+        Value::List(items) => {
+            let parts = items
+                .iter()
+                .map(|item| coerce_to_string(item, force))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(parts.join(" "))
+        }
+        other => Err(format!("cannot coerce {} to a string", other.type_of())),
+    }
+}
+
+pub fn call_builtin(name: &str, args: &[Value], force: Force) -> Result<Value, String> {
     match name {
         "length" => {
             if let Some(Value::List(l)) = args.first() {
@@ -113,13 +136,13 @@ pub fn call_builtin(name: &str, args: &[Value]) -> Result<Value, String> {
                 if let (Value::Str(sep), Value::List(l)) = (&args[0], &args[1]) {
                     let mut parts = Vec::new();
                     for item in l {
-                        if let Value::Str(s) = item {
-                            parts.push(s.as_str());
+                        if let Value::Str(s) = force(item)? {
+                            parts.push(s);
                         } else {
                             return Err("builtins.concatStringsSep: list element is not a string".to_string());
                         }
                     }
-                    Ok(Value::Str(parts.join(sep)))
+                    Ok(Value::Str(parts.join(sep.as_str())))
                 } else {
                     Err("builtins.concatStringsSep: invalid arguments".to_string())
                 }
@@ -142,12 +165,9 @@ pub fn call_builtin(name: &str, args: &[Value]) -> Result<Value, String> {
         }
         "toString" => {
             if let Some(val) = args.first() {
-                match val {
-                    Value::Int(n) => Ok(Value::Str(n.to_string())),
-                    Value::Str(s) => Ok(Value::Str(s.clone())),
-                    Value::Bool(b) => Ok(Value::Str(b.to_string())),
-                    _ => Ok(Value::Str(val.to_string_repr())),
-                }
+                coerce_to_string(val, force)
+                    .map(Value::Str)
+                    .map_err(|e| format!("builtins.toString: {}", e))
             } else {
                 Err("builtins.toString requires 1 argument".to_string())
             }
