@@ -7,15 +7,16 @@
 let
   lib = import ../../lib {};
 
+in
 rec {
   # Constructs a single test case
   # name: human readable test name
-  # testFn: zero-argument function returning boolean (true = pass, false = fail)
+  # testFn: function taking an ignored argument (written as _: ...) and returning a boolean (true = pass, false = fail)
   testCase = name: testFn: {
     inherit name;
     run =
       let
-        passed = testFn ();
+        passed = testFn null;
       in
       {
         inherit name passed;
