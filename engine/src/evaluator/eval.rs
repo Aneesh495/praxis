@@ -17,6 +17,11 @@ impl Evaluator {
     pub fn new_global_scope(&self) -> Scope {
         let scope = Scope::new();
         let builtins_map = make_builtins_set();
+        // Like Nix, toString is also reachable without the builtins. prefix,
+        // which is how string interpolation of numbers is usually written.
+        if let Some(to_string) = builtins_map.get("toString") {
+            scope.insert("toString".to_string(), to_string.clone());
+        }
         scope.insert("builtins".to_string(), Value::Attrs(builtins_map));
         scope
     }
