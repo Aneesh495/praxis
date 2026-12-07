@@ -64,3 +64,28 @@ fn test_eval_builtins() {
         panic!("Expected substring 'prax'");
     }
 }
+
+#[test]
+fn test_eval_string_interpolation() {
+    let cases = [
+        (r#"let name = "world"; in "hello ${name}!""#, "hello world!"),
+        (r#""port=${toString (8000 + 80)}""#, "port=8080"),
+        (r#""a${"b${"c"}"}d""#, "abcd"),
+        (r#"let s = { x = "q"; }; in "${s.x}-${if true then "}" else "{"}""#, "q-}"),
+        (r#""\${literal}""#, "${literal}"),
+        ("''tag ${builtins.toString 7} ''${raw}''", "tag 7 ${raw}"),
+    ];
+    for (src, expected) in cases {
+        let val = eval_nix_source(src).unwrap_or_else(|e| panic!("{}: {}", src, e));
+        match val {
+            Value::Str(s) => assert_eq!(s, expected, "source: {}", src),
+            other => panic!("{}: expected a string, got {}", src, other.to_string_repr()),
+        }
+    }
+}
+
+#[test]
+fn test_eval_interpolation_requires_string() {
+    assert!(eval_nix_source(r#""${1}""#).is_err());
+    assert!(eval_nix_source(r#""open ${ x""#).is_err());
+}
