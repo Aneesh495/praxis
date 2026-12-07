@@ -197,7 +197,7 @@ impl Evaluator {
                         let forced_arg = self.force(&self.eval(arg, scope)?)?;
                         args.push(forced_arg);
                         if args.len() >= arity {
-                            call_builtin(&name, &args)
+                            call_builtin(&name, &args, &|v: &Value| self.force(v))
                         } else {
                             Ok(Value::Builtin { name, arity, args })
                         }
