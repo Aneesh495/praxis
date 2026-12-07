@@ -244,3 +244,44 @@ fn test_eval_prefix_at_pattern() {
     }
     assert!(eval_nix_source("(x@{ a } + 1)").is_err());
 }
+
+// Builtins that take a function (map, filter, foldl', genList, all, any,
+// concatMap) were missing ("Attribute 'map' not found"). Expected values
+// were taken from nix-instantiate --eval --strict.
+#[test]
+fn test_eval_higher_order_list_builtins() {
+    let cases = [
+        ("builtins.map (x: x * 2) [ 1 2 3 ]", "[ 2 4 6 ]"),
+        ("builtins.filter (x: x > 1) [ 1 2 3 ]", "[ 2 3 ]"),
+        ("builtins.foldl' (a: b: a + b) 0 [ 1 2 3 4 ]", "10"),
+        ("builtins.foldl' (acc: s: acc + s) \"\" [ \"a\" \"b\" \"c\" ]", "\"abc\""),
+        ("builtins.genList (i: i * i) 4", "[ 0 1 4 9 ]"),
+        ("builtins.genList (i: i) 0", "[  ]"),
+        ("builtins.all (x: x > 0) [ 1 2 3 ]", "true"),
+        ("builtins.all (x: x > 1) [ 1 2 3 ]", "false"),
+        ("builtins.any (x: x == 2) [ 1 2 3 ]", "true"),
+        ("builtins.any (x: x == 9) [ ]", "false"),
+        ("builtins.concatMap (x: [ x x ]) [ 1 2 ]", "[ 1 1 2 2 ]"),
+        ("let inc = builtins.map (x: x + 1); in builtins.length (inc [ 1 2 3 ])", "3"),
+        ("builtins.map builtins.toString [ 1 true null ]", "[ \"1\" \"1\" \"\" ]"),
+        (
+            "builtins.concatStringsSep \",\" (builtins.map (n: \"v\" + builtins.toString n) (builtins.genList (i: i) 3))",
+            "\"v0,v1,v2\"",
+        ),
+        ("builtins.map ({ a, ... }: a) [ { a = 1; b = 2; } ]", "[ 1 ]"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in [
+        "builtins.filter (x: x) [ true 1 ]",
+        "builtins.genList (i: i) (-1)",
+        "builtins.map (x: x) 5",
+        "builtins.concatMap (x: x) [ 1 ]",
+    ] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
