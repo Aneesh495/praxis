@@ -13,6 +13,7 @@ pub enum StrPart {
 pub enum Token {
     Ident(String),
     Int(i64),
+    Float(f64),
     Str(String),
     /// A string literal containing at least one ${ ... } interpolation.
     InterpStr(Vec<StrPart>),
@@ -297,6 +298,36 @@ impl<'a> Lexer<'a> {
                 } else {
                     break;
                 }
+            }
+            // A fractional part (digits after a '.') makes it a float, as
+            // does an exponent after it: 9.8, 2.5e3, 1.0e-7. Without digits
+            // after the '.', it is attribute selection or an error.
+            let next_is_digit = |lexer: &Self, offset: usize| {
+                lexer.chars.get(lexer.pos + offset).map_or(false, |c| c.is_ascii_digit())
+            };
+            if self.peek() == Some('.') && next_is_digit(self, 1) {
+                num_str.push('.');
+                self.advance();
+                while let Some(c) = self.peek().filter(|c| c.is_ascii_digit()) {
+                    num_str.push(c);
+                    self.advance();
+                }
+                if matches!(self.peek(), Some('e') | Some('E')) {
+                    let sign = matches!(self.chars.get(self.pos + 1), Some('+') | Some('-'));
+                    if next_is_digit(self, if sign { 2 } else { 1 }) {
+                        num_str.push('e');
+                        self.advance();
+                        if sign {
+                            num_str.push(self.advance().unwrap());
+                        }
+                        while let Some(c) = self.peek().filter(|c| c.is_ascii_digit()) {
+                            num_str.push(c);
+                            self.advance();
+                        }
+                    }
+                }
+                let val = num_str.parse::<f64>().map_err(|e| e.to_string())?;
+                return Ok(Token::Float(val));
             }
             let val = num_str.parse::<i64>().map_err(|e| e.to_string())?;
             return Ok(Token::Int(val));
