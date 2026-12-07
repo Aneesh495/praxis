@@ -196,3 +196,31 @@ fn test_eval_builtins_force_list_elements() {
     assert!(eval_nix_source("toString { }").is_err(), "a set cannot be coerced");
     assert!(eval_nix_source("builtins.concatStringsSep \",\" [ \"a\" 1 ]").is_err());
 }
+
+// Regression: formal defaults were evaluated in the scope where the lambda
+// was defined, so `{ a, b ? a * 2 }: ...` failed with "Undefined variable"
+// (or silently picked up an outer `a`), and the `...` marker was ignored, so
+// unexpected arguments were accepted.
+#[test]
+fn test_eval_formals_defaults_and_unexpected_args() {
+    let cases = [
+        ("let f = { a, b ? a * 2 }: a + b; in f { a = 3; }", 9),
+        ("let a = 100; f = { a, b ? a }: b; in f { a = 1; }", 1),
+        ("({ a ? b, b ? 2 }: a) { }", 2),
+        ("({ a, b ? x.a }@x: b) { a = 5; }", 5),
+        ("let x = 7; in ({ a ? x }: a) { }", 7),
+        ("({ a, ... }: a) { a = 1; b = 2; }", 1),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(Value::Int(n)) => assert_eq!(n, expected, "{}", src),
+            other => panic!("{}: expected int, got {:?}", src, other.map(|v| v.to_string_repr())),
+        }
+    }
+    let err = eval_nix_source("({ a }: a) { a = 1; b = 2; }").err();
+    assert!(
+        err.as_deref().map_or(false, |e| e.contains("unexpected argument 'b'")),
+        "got {:?}",
+        err
+    );
+}

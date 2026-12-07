@@ -163,7 +163,7 @@ impl Evaluator {
                             }
                             Pattern::Formals {
                                 args,
-                                ellipsis: _,
+                                ellipsis,
                                 binding,
                             } => {
                                 if let Some(bind_name) = binding {
@@ -171,12 +171,26 @@ impl Evaluator {
                                 }
                                 let forced_arg = self.force(&arg_thunk)?;
                                 if let Value::Attrs(arg_attrs) = forced_arg {
+                                    if !ellipsis {
+                                        if let Some(extra) = arg_attrs
+                                            .keys()
+                                            .find(|k| !args.iter().any(|(name, _)| name == *k))
+                                        {
+                                            return Err(format!(
+                                                "Function called with unexpected argument '{}'",
+                                                extra
+                                            ));
+                                        }
+                                    }
                                     for (formal_name, default_expr) in args {
                                         if let Some(val) = arg_attrs.get(&formal_name) {
                                             call_scope.insert(formal_name, val.clone());
                                         } else if let Some(def) = default_expr {
+                                            // Defaults are evaluated in the function's
+                                            // own scope, so they can refer to other
+                                            // formals and to the `@` binding.
                                             let def_thunk =
-                                                Value::thunk(def, captured_scope.clone());
+                                                Value::thunk(def, call_scope.clone());
                                             call_scope.insert(formal_name, def_thunk);
                                         } else {
                                             return Err(format!(
