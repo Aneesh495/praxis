@@ -134,6 +134,18 @@ impl Parser {
             }
         }
 
+        // Prefix binding: "args@{ a, ... }:" (the same as "{ a, ... }@args:")
+        let mut prefix_binding = None;
+        if let Token::Ident(name) = self.peek() {
+            if self.tokens.get(self.pos + 1) == Some(&Token::At)
+                && self.tokens.get(self.pos + 2) == Some(&Token::OpenBrace)
+            {
+                prefix_binding = Some(name.clone());
+                self.advance(); // consume ident
+                self.advance(); // consume '@'
+            }
+        }
+
         // Formals pattern: "{ a, b ? default, ... }:"
         if self.check(&Token::OpenBrace) {
             // Lookahead to check if this is an attrset or formals pattern
@@ -188,8 +200,8 @@ impl Parser {
                 }
                 self.expect(&Token::CloseBrace)?;
 
-                let mut binding = None;
-                if self.match_token(&Token::At) {
+                let mut binding = prefix_binding;
+                if binding.is_none() && self.match_token(&Token::At) {
                     if let Token::Ident(bind_name) = self.advance() {
                         binding = Some(bind_name);
                     }
@@ -201,6 +213,10 @@ impl Parser {
                     binding,
                 }));
             }
+        }
+
+        if let Some(name) = prefix_binding {
+            return Err(format!("Expected a formals pattern '{{ ... }}:' after '{}@'", name));
         }
 
         Ok(None)
