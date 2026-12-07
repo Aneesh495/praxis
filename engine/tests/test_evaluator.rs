@@ -285,3 +285,37 @@ fn test_eval_higher_order_list_builtins() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+#[test]
+fn test_eval_elem_concat_lists_and_sort() {
+    let cases = [
+        ("builtins.elem 2 [ 1 2 3 ]", "true"),
+        ("builtins.elem \"x\" [ \"a\" \"b\" ]", "false"),
+        ("builtins.elem [ 1 ] [ [ 1 ] [ 2 ] ]", "true"),
+        ("builtins.elem { a = 1; } [ { a = 1; } ]", "true"),
+        ("builtins.elem 1 [ ]", "false"),
+        ("builtins.concatLists [ [ 1 2 ] [ ] [ 3 ] ]", "[ 1 2 3 ]"),
+        ("builtins.concatLists [ ]", "[  ]"),
+        ("builtins.sort (a: b: a < b) [ 3 1 2 5 4 ]", "[ 1 2 3 4 5 ]"),
+        ("builtins.sort (a: b: a > b) [ 3 1 2 ]", "[ 3 2 1 ]"),
+        ("builtins.sort (a: b: a < b) [ \"b\" \"c\" \"a\" ]", "[ \"a\" \"b\" \"c\" ]"),
+        // Stable: equal keys keep their input order, as in Nix.
+        (
+            "builtins.map (e: e.v) (builtins.sort (a: b: a.k < b.k) [ { k = 2; v = \"x\"; } { k = 1; v = \"y\"; } { k = 2; v = \"z\"; } { k = 1; v = \"w\"; } ])",
+            "[ \"y\" \"w\" \"x\" \"z\" ]",
+        ),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in [
+        "builtins.elem 2 5",
+        "builtins.concatLists [ [ 1 ] 2 ]",
+        "builtins.sort (a: b: 1) [ 2 1 ]",
+    ] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
