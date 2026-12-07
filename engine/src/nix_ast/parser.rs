@@ -2,7 +2,7 @@
 // Nix Parser: Recursive Descent Parser with Operator Precedence for Nix Expressions
 
 use super::ast::*;
-use super::lexer::Token;
+use super::lexer::{Lexer, StrPart, Token};
 
 pub struct Parser {
     tokens: Vec<Token>,
@@ -283,6 +283,7 @@ impl Parser {
             Token::Ident(_)
                 | Token::Int(_)
                 | Token::Str(_)
+                | Token::InterpStr(_)
                 | Token::Bool(_)
                 | Token::Null
                 | Token::OpenParen
@@ -305,6 +306,10 @@ impl Parser {
                 Token::Str(s) => {
                     self.advance();
                     path.push(s);
+                }
+                Token::InterpStr(parts) => {
+                    self.advance();
+                    path.push(raw_string(&parts));
                 }
                 Token::DollarBrace => {
                     self.advance(); // consume ${
@@ -353,6 +358,10 @@ impl Parser {
             Token::Str(s) => {
                 self.advance();
                 Ok(Expr::Lit(Literal::Str(s)))
+            }
+            Token::InterpStr(parts) => {
+                self.advance();
+                interpolated_string(&parts)
             }
             Token::Bool(b) => {
                 self.advance();
@@ -408,6 +417,7 @@ impl Parser {
             match self.advance() {
                 Token::Ident(id) => path.push(id),
                 Token::Str(s) => path.push(s),
+                Token::InterpStr(parts) => path.push(raw_string(&parts)),
                 Token::DollarBrace => {
                     let mut inner = String::new();
                     while !self.check(&Token::CloseBrace) && !self.check(&Token::Eof) {
@@ -464,4 +474,45 @@ impl Parser {
         self.expect(&Token::Semicolon)?;
         Ok(entries)
     }
+}
+
+/// Desugars "a${x}b" into ("a" + x) + "b". Each interpolation must evaluate
+/// to a string, as in Nix, so "${toString n}" is needed for integers.
+fn interpolated_string(parts: &[StrPart]) -> Result<Expr, String> {
+    let mut expr = Expr::Lit(Literal::Str(String::new()));
+    for part in parts {
+        let piece = match part {
+            StrPart::Lit(text) => Expr::Lit(Literal::Str(text.clone())),
+            StrPart::Interp(src) => {
+                let tokens = Lexer::new(src).tokenize()?;
+                let mut parser = Parser::new(tokens);
+                let inner = parser.parse_expression()?;
+                if !parser.check(&Token::Eof) {
+                    return Err(format!(
+                        "Unexpected token in string interpolation: {:?}",
+                        parser.peek()
+                    ));
+                }
+                inner
+            }
+        };
+        expr = Expr::BinOp {
+            op: BinaryOp::Add,
+            left: Box::new(expr),
+            right: Box::new(piece),
+        };
+    }
+    Ok(expr)
+}
+
+/// Attribute keys are static strings here, so an interpolated key keeps its
+/// source text.
+fn raw_string(parts: &[StrPart]) -> String {
+    parts
+        .iter()
+        .map(|p| match p {
+            StrPart::Lit(t) => t.clone(),
+            StrPart::Interp(src) => format!("${{{}}}", src),
+        })
+        .collect()
 }
