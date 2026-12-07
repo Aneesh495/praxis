@@ -19,6 +19,7 @@ pub fn builtin_arity(name: &str) -> usize {
         "elemAt" | "hasAttr" | "concatStringsSep" => 2,
         "map" | "filter" | "genList" | "all" | "any" | "concatMap" => 2,
         "elem" | "sort" => 2,
+        "seq" | "deepSeq" => 2,
         "mapAttrs" | "removeAttrs" => 2,
         _ => 1,
     }
@@ -537,6 +538,13 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
         "isInt" => Ok(Value::Bool(matches!(args.first(), Some(Value::Int(_))))),
         "isBool" => Ok(Value::Bool(matches!(args.first(), Some(Value::Bool(_))))),
         "isFunction" => Ok(Value::Bool(matches!(args.first(), Some(Value::Lambda { .. }) | Some(Value::Builtin { .. })))),
+        // Arguments reach a builtin already forced to weak head normal form,
+        // so seq only has to return its second argument.
+        "seq" => Ok(args[1].clone()),
+        "deepSeq" => {
+            deep_force(&args[0], force)?;
+            Ok(args[1].clone())
+        }
         "isNull" => Ok(Value::Bool(matches!(args.first(), Some(Value::Null)))),
         "throw" => {
             let msg = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.throw: {}", e))?;
@@ -592,6 +600,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "any", "concatMap", "elem", "concatLists", "sort",
         "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
         "isNull", "throw", "abort", "baseNameOf", "dirOf",
+        "seq", "deepSeq",
     ];
     for b in builtins {
         map.insert(
@@ -604,6 +613,16 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         );
     }
     map
+}
+
+/// Forces a value and everything reachable from it (list elements and
+/// attribute values), as `builtins.deepSeq` requires.
+fn deep_force(val: &Value, force: Force) -> Result<(), String> {
+    match force(val)? {
+        Value::List(items) => items.iter().try_for_each(|item| deep_force(item, force)),
+        Value::Attrs(attrs) => attrs.values().try_for_each(|v| deep_force(v, force)),
+        _ => Ok(()),
+    }
 }
 
 /// Serializes a value as JSON, following Nix `builtins.toJSON`: attribute
