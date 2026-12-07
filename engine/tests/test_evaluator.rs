@@ -358,3 +358,40 @@ fn test_eval_attrset_builtins() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+#[test]
+fn test_import_resolves_paths_from_the_importing_file() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("praxis-import-{}", std::process::id()));
+    let sub = root.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    // a.nix imports sub/b.nix, which imports ../c.nix relative to itself.
+    fs::write(root.join("a.nix"), "{ x = import ./sub/b.nix; p = ./sub/b.nix; }").unwrap();
+    fs::write(sub.join("b.nix"), "import ../c.nix 5").unwrap();
+    fs::write(root.join("c.nix"), "n: n * 2").unwrap();
+    fs::write(sub.join("default.nix"), "{ v = \"dir\"; }").unwrap();
+
+    let a = praxis_core::eval_nix_file(&root.join("a.nix")).expect("eval a.nix");
+    let expected_p = sub.join("b.nix");
+    assert_eq!(
+        a.to_string_repr(),
+        format!("{{ p = \"{}\"; x = 10; }}", expected_p.display())
+    );
+
+    let r = root.display();
+    let cases = [
+        (format!("(import \"{}/a.nix\").x", r), "10".to_string()),
+        (format!("(import \"{}/sub\").v", r), "\"dir\"".to_string()),
+        (format!("builtins.import \"{}/c.nix\" 21", r), "42".to_string()),
+        (format!("let f = import; in f \"{}/c.nix\" 4", r), "8".to_string()),
+    ];
+    for (src, expected) in &cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(&v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    assert!(eval_nix_source(&format!("import \"{}/missing.nix\"", r)).is_err());
+    assert!(eval_nix_source("import 5").is_err());
+    let _ = fs::remove_dir_all(&root);
+}

@@ -425,7 +425,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "isAttrs", "isList", "isString", "isInt", "isBool", "isFunction",
         "typeOf", "toString", "map", "filter", "foldl'", "genList", "all",
         "any", "concatMap", "elem", "concatLists", "sort",
-        "listToAttrs", "mapAttrs", "removeAttrs",
+        "listToAttrs", "mapAttrs", "removeAttrs", "import",
     ];
     for b in builtins {
         map.insert(
