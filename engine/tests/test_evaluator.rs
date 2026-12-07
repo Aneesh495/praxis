@@ -224,3 +224,23 @@ fn test_eval_formals_defaults_and_unexpected_args() {
         err
     );
 }
+
+// Regression: only the suffix form `{ ... }@args:` parsed. The prefix form
+// `args@{ ... }:`, which is just as common in Nix code, was a parse error
+// ("Expected token CloseParen, found At").
+#[test]
+fn test_eval_prefix_at_pattern() {
+    let cases = [
+        ("(args@{ a, ... }: args.b) { a = 1; b = 2; }", 2),
+        ("(args@{ a, b ? args.a }: b) { a = 4; }", 4),
+        ("let f = x@{ y }: x.y + y; in f { y = 3; }", 6),
+        ("({ a, ... }@args: args.b) { a = 1; b = 2; }", 2),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(Value::Int(n)) => assert_eq!(n, expected, "{}", src),
+            other => panic!("{}: expected int, got {:?}", src, other.map(|v| v.to_string_repr())),
+        }
+    }
+    assert!(eval_nix_source("(x@{ a } + 1)").is_err());
+}
