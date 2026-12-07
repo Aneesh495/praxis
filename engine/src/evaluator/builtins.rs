@@ -287,6 +287,11 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
             }
             Ok(Value::Str(out))
         }
+        "toJSON" => {
+            let mut out = String::new();
+            to_json(&args[0], force, &mut out)?;
+            Ok(Value::Str(out))
+        }
         "genericClosure" => {
             // Worklist closure: items are visited in order, an item whose
             // `key` was already seen is skipped, and `operator` results are
@@ -551,7 +556,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "isAttrs", "isList", "isString", "isInt", "isBool", "isFunction",
         "typeOf", "toString", "map", "filter", "foldl'", "genList", "all",
         "any", "concatMap", "elem", "concatLists", "sort",
-        "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings",
+        "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
     ];
     for b in builtins {
         map.insert(
@@ -564,4 +569,62 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         );
     }
     map
+}
+
+/// Serializes a value as JSON, following Nix `builtins.toJSON`: attribute
+/// names are emitted in sorted order, strings escape `"`, `\` and control
+/// characters, and functions cannot be serialized.
+fn to_json(val: &Value, force: Force, out: &mut String) -> Result<(), String> {
+    match force(val)? {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if b { "true" } else { "false" }),
+        Value::Int(n) => out.push_str(&n.to_string()),
+        Value::Str(s) => json_escape(&s, out),
+        Value::List(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                to_json(item, force, out)?;
+            }
+            out.push(']');
+        }
+        Value::Attrs(attrs) => {
+            out.push('{');
+            for (i, (k, v)) in attrs.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                json_escape(k, out);
+                out.push(':');
+                to_json(v, force, out)?;
+            }
+            out.push('}');
+        }
+        Value::Lambda { .. } => return Err("builtins.toJSON: cannot convert a function to JSON".to_string()),
+        Value::Builtin { name, .. } => {
+            return Err(format!("builtins.toJSON: cannot convert the built-in function '{}' to JSON", name));
+        }
+        Value::Thunk(_) => unreachable!("force() never returns a thunk"),
+    }
+    Ok(())
+}
+
+fn json_escape(s: &str, out: &mut String) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
 }
