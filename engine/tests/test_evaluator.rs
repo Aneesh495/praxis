@@ -832,3 +832,37 @@ fn test_eval_value_printing() {
         }
     }
 }
+
+// Integer arithmetic that leaves the 64-bit range is an error in Nix; praxis
+// used to wrap around silently, and i64::MIN / -1 panicked the evaluator.
+// Expected messages are from nix-instantiate --eval --strict.
+#[test]
+fn test_eval_integer_overflow() {
+    let errors = [
+        ("9223372036854775807 + 1", "integer overflow in adding 9223372036854775807 + 1"),
+        ("(-9223372036854775807) - 2", "integer overflow in subtracting -9223372036854775807 - 2"),
+        ("4611686018427387904 * 2", "integer overflow in multiplying 4611686018427387904 * 2"),
+        ("(-9223372036854775807 - 1) / (-1)", "integer overflow in dividing -9223372036854775808 / -1"),
+        ("let m = -9223372036854775807 - 1; in -m", "integer overflow in subtracting 0 - -9223372036854775808"),
+    ];
+    for (src, expected) in errors {
+        match eval_nix_source(src) {
+            Err(e) => assert!(e.contains(expected), "{}: unexpected error {}", src, e),
+            Ok(v) => panic!("{}: expected an overflow error, got {}", src, v.to_string_repr()),
+        }
+    }
+    let values = [
+        ("9223372036854775807 + 0", "9223372036854775807"),
+        ("(-9223372036854775807 - 1) + 1", "-9223372036854775807"),
+        ("-(-9223372036854775807)", "9223372036854775807"),
+        ("(-7) / 2", "-3"),
+        ("9223372036854775807 + 1.0", "9.22337e+18"),
+    ];
+    for (src, expected) in values {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    assert!(eval_nix_source("1 / 0").is_err());
+}
