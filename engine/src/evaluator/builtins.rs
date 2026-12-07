@@ -10,6 +10,7 @@ pub fn builtin_arity(name: &str) -> usize {
         "elemAt" | "hasAttr" | "concatStringsSep" => 2,
         "map" | "filter" | "genList" | "all" | "any" | "concatMap" => 2,
         "elem" | "sort" => 2,
+        "mapAttrs" | "removeAttrs" => 2,
         _ => 1,
     }
 }
@@ -60,6 +61,13 @@ fn list_arg<'v>(name: &str, val: &'v Value) -> Result<&'v Vec<Value>, String> {
     match val {
         Value::List(items) => Ok(items),
         other => Err(format!("builtins.{}: expected a list but found {}", name, other.type_of())),
+    }
+}
+
+fn attrs_arg<'v>(name: &str, val: &'v Value) -> Result<&'v BTreeMap<String, Value>, String> {
+    match val {
+        Value::Attrs(attrs) => Ok(attrs),
+        other => Err(format!("builtins.{}: expected a set but found {}", name, other.type_of())),
     }
 }
 
@@ -216,6 +224,60 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
             }
             Ok(Value::List(merge_sort(items, &less)?))
         }
+        "listToAttrs" => {
+            // Each element is { name = "..."; value = ...; }. The first
+            // occurrence of a name wins, as in Nix; values stay unforced.
+            let items = list_arg(name, &args[0])?;
+            let mut out = BTreeMap::new();
+            for item in items {
+                let entry = force(item)?;
+                let entry = attrs_arg(name, &entry)?;
+                let key = match entry.get("name") {
+                    Some(n) => match force(n)? {
+                        Value::Str(s) => s,
+                        other => {
+                            return Err(format!(
+                                "builtins.listToAttrs: 'name' is {} instead of a string",
+                                other.type_of()
+                            ))
+                        }
+                    },
+                    None => return Err("builtins.listToAttrs: element is missing 'name'".to_string()),
+                };
+                let value = entry
+                    .get("value")
+                    .cloned()
+                    .ok_or_else(|| "builtins.listToAttrs: element is missing 'value'".to_string())?;
+                out.entry(key).or_insert(value);
+            }
+            Ok(Value::Attrs(out))
+        }
+        "mapAttrs" => {
+            let attrs = attrs_arg(name, &args[1])?;
+            let mut out = BTreeMap::new();
+            for (key, value) in attrs {
+                let partial = apply(&args[0], Value::Str(key.clone()))?;
+                out.insert(key.clone(), apply(&partial, value.clone())?);
+            }
+            Ok(Value::Attrs(out))
+        }
+        "removeAttrs" => {
+            let mut attrs = attrs_arg(name, &args[0])?.clone();
+            for key in list_arg(name, &args[1])? {
+                match force(key)? {
+                    Value::Str(k) => {
+                        attrs.remove(&k);
+                    }
+                    other => {
+                        return Err(format!(
+                            "builtins.removeAttrs: attribute name is {} instead of a string",
+                            other.type_of()
+                        ))
+                    }
+                }
+            }
+            Ok(Value::Attrs(attrs))
+        }
         "length" => {
             if let Some(Value::List(l)) = args.first() {
                 Ok(Value::Int(l.len() as i64))
@@ -363,6 +425,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "isAttrs", "isList", "isString", "isInt", "isBool", "isFunction",
         "typeOf", "toString", "map", "filter", "foldl'", "genList", "all",
         "any", "concatMap", "elem", "concatLists", "sort",
+        "listToAttrs", "mapAttrs", "removeAttrs",
     ];
     for b in builtins {
         map.insert(
