@@ -38,3 +38,23 @@ fn test_lex_comments() {
     assert_eq!(tokens[0], Token::Int(42));
     assert_eq!(tokens[1], Token::Eof);
 }
+
+#[test]
+fn test_lex_primed_identifiers() {
+    let mut lexer = Lexer::new("builtins.foldl' (acc': x: acc' + x) 0 xs");
+    let tokens = lexer.tokenize().expect("Tokenize failed");
+    assert_eq!(tokens[0], Token::Ident("builtins".to_string()));
+    assert_eq!(tokens[1], Token::Dot);
+    assert_eq!(tokens[2], Token::Ident("foldl'".to_string()));
+    assert_eq!(tokens[3], Token::OpenParen);
+    assert_eq!(tokens[4], Token::Ident("acc'".to_string()));
+    assert_eq!(tokens[5], Token::Colon);
+}
+
+#[test]
+fn test_lex_primed_identifier_keeps_indented_strings() {
+    let mut lexer = Lexer::new("[ f' ''text'' ]");
+    let tokens = lexer.tokenize().expect("Tokenize failed");
+    assert_eq!(tokens[1], Token::Ident("f'".to_string()));
+    assert_eq!(tokens[2], Token::Str("text".to_string()));
+}
