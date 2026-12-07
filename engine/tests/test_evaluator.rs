@@ -469,3 +469,25 @@ fn test_eval_generic_closure() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+// Absolute path literals (/etc/foo) failed with "Unexpected token in
+// expression: Divide". Paths are represented as strings, like relative ones.
+// Division, `//` and comments must keep lexing as operators.
+#[test]
+fn test_eval_absolute_path_literals() {
+    let cases = [
+        ("/etc/foo", "\"/etc/foo\""),
+        ("[ /a/b /c ]", "[ \"/a/b\" \"/c\" ]"),
+        ("builtins.length [ /a/b.c-d_e ]", "1"),
+        ("6 / 2", "3"),
+        ("let a = 8; in a / 2", "4"),
+        ("{ a = 1; } // { b = 2; }", "{ a = 1; b = 2; }"),
+        ("/* c */ 3", "3"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+}
