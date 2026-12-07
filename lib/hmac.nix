@@ -15,53 +15,29 @@ let
 
 in
 rec {
-  # Computes HMAC-SHA256 over a message using a key.
-  # key: ASCII string or hex string
-  # message: ASCII string or hex string
+  # Computes HMAC-SHA256 over byte lists (integers 0-255).
   # Returns: 64-character lowercase hexadecimal MAC string
-  hmacSha256 = keyStr: msgStr:
+  hmacSha256Bytes = keyBytes: msgBytes:
     let
-      # Derive 64-byte key
-      rawKeyBytes =
-        let
-          kBytes = hex.hexToBytes (
-            if builtins ? hashString then
-              # Convert key string to bytes
-              builtins.concatStringsSep "" (builtins.genList (i:
-                let
-                  c = builtins.substring i 1 keyStr;
-                in
-                hex.byteToHex (builtins.elemAt (hex.hexToBytes (builtins.hashString "sha256" c)) 0)
-              ) (builtins.stringLength keyStr))
-            else
-              hex.hexToBytes keyStr
-          );
-        in
-        if builtins.length kBytes > blockSize then
-          hex.hexToBytes (sha256.hashBytes kBytes)
+      # Keys longer than the block size are hashed first (RFC 2104 section 2)
+      shortKey =
+        if builtins.length keyBytes > blockSize then
+          hex.hexToBytes (sha256.hashBytes keyBytes)
         else
-          let
-            paddingNeeded = blockSize - builtins.length kBytes;
-          in
-          kBytes ++ (builtins.genList (_: 0) paddingNeeded);
+          keyBytes;
+      paddedKey = shortKey ++ builtins.genList (_: 0) (blockSize - builtins.length shortKey);
 
-      # Inner and outer padded keys
-      kIpad = builtins.map (k: bitset.nibbleXor.${toString (k / 16)}."3" * 16 + bitset.nibbleXor.${toString (k - (k / 16) * 16)}."6") rawKeyBytes;
-      kOpad = builtins.map (k: bitset.nibbleXor.${toString (k / 16)}."5" * 16 + bitset.nibbleXor.${toString (k - (k / 16) * 16)}."12") rawKeyBytes;
-
-      msgBytes = hex.hexToBytes (
-        if builtins ? hashString then
-          builtins.hashString "sha256" msgStr
-        else
-          sha256.hashString msgStr
-      );
+      kIpad = builtins.map (k: bitset.xor32 k ipadByte) paddedKey;
+      kOpad = builtins.map (k: bitset.xor32 k opadByte) paddedKey;
 
       # Inner hash: H(K_ipad || message)
-      innerHashHex = sha256.hashBytes (kIpad ++ msgBytes);
-      innerHashBytes = hex.hexToBytes innerHashHex;
-
-      # Outer hash: H(K_opad || inner_hash)
-      outerHashHex = sha256.hashBytes (kOpad ++ innerHashBytes);
+      innerHashBytes = hex.hexToBytes (sha256.hashBytes (kIpad ++ msgBytes));
     in
-    outerHashHex;
+    # Outer hash: H(K_opad || inner_hash)
+    sha256.hashBytes (kOpad ++ innerHashBytes);
+
+  # Computes HMAC-SHA256 over a message using a key, both ASCII strings.
+  # Returns: 64-character lowercase hexadecimal MAC string
+  hmacSha256 = keyStr: msgStr:
+    hmacSha256Bytes (sha256.stringToBytes keyStr) (sha256.stringToBytes msgStr);
 }
