@@ -9,6 +9,7 @@ pub fn builtin_arity(name: &str) -> usize {
         "substring" | "foldl'" => 3,
         "elemAt" | "hasAttr" | "concatStringsSep" => 2,
         "map" | "filter" | "genList" | "all" | "any" | "concatMap" => 2,
+        "elem" | "sort" => 2,
         _ => 1,
     }
 }
@@ -19,6 +20,41 @@ pub type Force<'a> = &'a dyn Fn(&Value) -> Result<Value, String>;
 
 /// Applies a function value (lambda or builtin) to one argument.
 pub type Apply<'a> = &'a dyn Fn(&Value, Value) -> Result<Value, String>;
+
+/// Nix `==` semantics: deep structural equality on lists and sets, forcing
+/// thunks as it goes. Functions never compare equal.
+pub fn values_equal(a: &Value, b: &Value, force: Force) -> Result<bool, String> {
+    match (force(a)?, force(b)?) {
+        (Value::Null, Value::Null) => Ok(true),
+        (Value::Bool(x), Value::Bool(y)) => Ok(x == y),
+        (Value::Int(x), Value::Int(y)) => Ok(x == y),
+        (Value::Str(x), Value::Str(y)) => Ok(x == y),
+        (Value::List(x), Value::List(y)) => {
+            if x.len() != y.len() {
+                return Ok(false);
+            }
+            for (ix, iy) in x.iter().zip(y.iter()) {
+                if !values_equal(ix, iy, force)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        }
+        (Value::Attrs(x), Value::Attrs(y)) => {
+            if x.len() != y.len() {
+                return Ok(false);
+            }
+            for (k, vx) in &x {
+                match y.get(k) {
+                    Some(vy) if values_equal(vx, vy, force)? => {}
+                    _ => return Ok(false),
+                }
+            }
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
 
 fn list_arg<'v>(name: &str, val: &'v Value) -> Result<&'v Vec<Value>, String> {
     match val {
@@ -117,6 +153,68 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
                 }
             }
             Ok(Value::List(out))
+        }
+        "elem" => {
+            let items = list_arg(name, &args[1])?;
+            for item in items {
+                if values_equal(&args[0], item, force)? {
+                    return Ok(Value::Bool(true));
+                }
+            }
+            Ok(Value::Bool(false))
+        }
+        "concatLists" => {
+            let lists = list_arg(name, &args[0])?;
+            let mut out = Vec::new();
+            for list in lists {
+                match force(list)? {
+                    Value::List(part) => out.extend(part),
+                    other => {
+                        return Err(format!(
+                            "builtins.concatLists: expected a list but found {}",
+                            other.type_of()
+                        ))
+                    }
+                }
+            }
+            Ok(Value::List(out))
+        }
+        "sort" => {
+            // Stable merge sort driven by the user's "less than" function,
+            // like Nix (which uses std::stable_sort). Comparator errors abort
+            // the sort instead of being swallowed.
+            let items = list_arg(name, &args[1])?.clone();
+            let less = |a: &Value, b: &Value| -> Result<bool, String> {
+                let partial = apply(&args[0], a.clone())?;
+                bool_result(name, force(&apply(&partial, b.clone())?)?)
+            };
+            fn merge_sort(
+                items: Vec<Value>,
+                less: &dyn Fn(&Value, &Value) -> Result<bool, String>,
+            ) -> Result<Vec<Value>, String> {
+                if items.len() <= 1 {
+                    return Ok(items);
+                }
+                let mut left = items;
+                let right = left.split_off(left.len() / 2);
+                let left = merge_sort(left, less)?;
+                let right = merge_sort(right, less)?;
+                let mut out = Vec::with_capacity(left.len() + right.len());
+                let (mut li, mut ri) = (left.into_iter().peekable(), right.into_iter().peekable());
+                while let (Some(l), Some(r)) = (li.peek(), ri.peek()) {
+                    // Take from the right only when it is strictly less, so
+                    // equal elements keep their original order.
+                    if less(r, l)? {
+                        out.push(ri.next().unwrap());
+                    } else {
+                        out.push(li.next().unwrap());
+                    }
+                }
+                out.extend(li);
+                out.extend(ri);
+                Ok(out)
+            }
+            Ok(Value::List(merge_sort(items, &less)?))
         }
         "length" => {
             if let Some(Value::List(l)) = args.first() {
@@ -264,7 +362,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "hasAttr", "stringLength", "substring", "concatStringsSep",
         "isAttrs", "isList", "isString", "isInt", "isBool", "isFunction",
         "typeOf", "toString", "map", "filter", "foldl'", "genList", "all",
-        "any", "concatMap",
+        "any", "concatMap", "elem", "concatLists", "sort",
     ];
     for b in builtins {
         map.insert(
