@@ -34,6 +34,7 @@ pub fn builtin_arity(name: &str) -> usize {
         "elem" | "sort" => 2,
         "seq" | "deepSeq" => 2,
         "match" => 2,
+        "partition" | "groupBy" => 2,
         "getAttr" | "catAttrs" | "intersectAttrs" => 2,
         "add" | "sub" | "mul" | "div" | "lessThan" | "bitAnd" | "bitOr" | "bitXor" => 2,
         "mapAttrs" | "removeAttrs" => 2,
@@ -646,6 +647,39 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
             Value::Lambda { .. } | Value::Builtin { .. } => Ok(Value::Attrs(BTreeMap::new())),
             other => Err(format!("builtins.functionArgs: expected a function but found {}", other.type_of())),
         },
+        "partition" => {
+            // { right = elements the predicate accepts; wrong = the rest; },
+            // both in their original order.
+            let mut right = Vec::new();
+            let mut wrong = Vec::new();
+            for item in list_arg(name, &args[1])? {
+                // Nix forces each element before testing it.
+                force(item)?;
+                if bool_result(name, force(&apply(&args[0], item.clone())?)?)? {
+                    right.push(item.clone());
+                } else {
+                    wrong.push(item.clone());
+                }
+            }
+            let mut out = BTreeMap::new();
+            out.insert("right".to_string(), Value::List(right));
+            out.insert("wrong".to_string(), Value::List(wrong));
+            Ok(Value::Attrs(out))
+        }
+        "groupBy" => {
+            // Groups elements under the string the function returns for
+            // them, keeping their original order within each group.
+            let mut groups: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+            for item in list_arg(name, &args[1])? {
+                match force(&apply(&args[0], item.clone())?)? {
+                    Value::Str(key) => groups.entry(key).or_default().push(item.clone()),
+                    other => {
+                        return Err(format!("builtins.groupBy: expected a string but found {}", other.type_of()))
+                    }
+                }
+            }
+            Ok(Value::Attrs(groups.into_iter().map(|(k, v)| (k, Value::List(v))).collect()))
+        }
         "isNull" => Ok(Value::Bool(matches!(args.first(), Some(Value::Null)))),
         "throw" => {
             let msg = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.throw: {}", e))?;
@@ -702,6 +736,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
         "isNull", "throw", "abort", "baseNameOf", "dirOf",
         "seq", "deepSeq", "tryEval", "match", "isFloat",
+        "partition", "groupBy",
         "getAttr", "catAttrs", "intersectAttrs", "functionArgs",
         "add", "sub", "mul", "div", "lessThan", "bitAnd", "bitOr", "bitXor",
     ];
