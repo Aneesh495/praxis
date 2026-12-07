@@ -2,6 +2,7 @@
 // Evaluator: Lazy Nix Evaluator with Call-By-Need Semantics and Cycle Detection
 
 use std::collections::BTreeMap;
+use super::arith::{self, as_float_pair};
 use super::builtins::{self, call_builtin, make_builtins_set};
 use super::scope::Scope;
 use super::value::{ThunkState, Value};
@@ -341,48 +342,12 @@ impl Evaluator {
 
                 match op {
                     BinaryOp::Add => match (l_val, r_val) {
-                        (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a + b)),
                         (Value::Str(a), Value::Str(b)) => Ok(Value::Str(format!("{}{}", a, b))),
-                        (a, b) if as_float_pair(&a, &b).is_some() => {
-                            let (x, y) = as_float_pair(&a, &b).unwrap();
-                            Ok(Value::Float(x + y))
-                        }
-                        _ => Err("Invalid operand types for '+'".to_string()),
+                        (a, b) => arith::add(&a, &b),
                     },
-                    BinaryOp::Sub => match (l_val, r_val) {
-                        (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a - b)),
-                        (a, b) if as_float_pair(&a, &b).is_some() => {
-                            let (x, y) = as_float_pair(&a, &b).unwrap();
-                            Ok(Value::Float(x - y))
-                        }
-                        _ => Err("Invalid operand types for '-'".to_string()),
-                    },
-                    BinaryOp::Mul => match (l_val, r_val) {
-                        (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a * b)),
-                        (a, b) if as_float_pair(&a, &b).is_some() => {
-                            let (x, y) = as_float_pair(&a, &b).unwrap();
-                            Ok(Value::Float(x * y))
-                        }
-                        _ => Err("Invalid operand types for '*'".to_string()),
-                    },
-                    BinaryOp::Div => match (l_val, r_val) {
-                        (Value::Int(a), Value::Int(b)) => {
-                            if b == 0 {
-                                Err("Division by zero".to_string())
-                            } else {
-                                Ok(Value::Int(a / b))
-                            }
-                        }
-                        (a, b) if as_float_pair(&a, &b).is_some() => {
-                            let (x, y) = as_float_pair(&a, &b).unwrap();
-                            if y == 0.0 {
-                                Err("Division by zero".to_string())
-                            } else {
-                                Ok(Value::Float(x / y))
-                            }
-                        }
-                        _ => Err("Invalid operand types for '/'".to_string()),
-                    },
+                    BinaryOp::Sub => arith::sub(&l_val, &r_val),
+                    BinaryOp::Mul => arith::mul(&l_val, &r_val),
+                    BinaryOp::Div => arith::div(&l_val, &r_val),
                     BinaryOp::Update => match (l_val, r_val) {
                         (Value::Attrs(mut a), Value::Attrs(b)) => {
                             for (k, v) in b {
@@ -486,7 +451,7 @@ impl Evaluator {
                 let val = self.force(&self.eval(expr, scope)?)?;
                 match op {
                     UnaryOp::Negate => match val {
-                        Value::Int(n) => Ok(Value::Int(-n)),
+                        Value::Int(n) => arith::sub(&Value::Int(0), &Value::Int(n)),
                         // Nix parses -x as 0 - x, so -0.0 is 0.0.
                         Value::Float(f) => Ok(Value::Float(0.0 - f)),
                         _ => Err("Operand of '-' must be a number".to_string()),
@@ -602,13 +567,3 @@ fn is_constant(expr: &Expr) -> bool {
     }
 }
 
-/// Both operands as floats when at least one is a float and the other is a
-/// number (Nix promotes the integer side).
-fn as_float_pair(a: &Value, b: &Value) -> Option<(f64, f64)> {
-    match (a, b) {
-        (Value::Float(x), Value::Float(y)) => Some((*x, *y)),
-        (Value::Float(x), Value::Int(y)) => Some((*x, *y as f64)),
-        (Value::Int(x), Value::Float(y)) => Some((*x as f64, *y)),
-        _ => None,
-    }
-}

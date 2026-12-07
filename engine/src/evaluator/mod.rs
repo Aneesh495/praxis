@@ -1,6 +1,7 @@
 // Praxis Execution Engine
 // Evaluator Module: Lazy Evaluation, Builtins, and Dynamic Values
 
+pub mod arith;
 pub mod builtins;
 pub mod eval;
 pub mod regex;
