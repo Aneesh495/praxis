@@ -256,7 +256,7 @@ fn test_eval_higher_order_list_builtins() {
         ("builtins.foldl' (a: b: a + b) 0 [ 1 2 3 4 ]", "10"),
         ("builtins.foldl' (acc: s: acc + s) \"\" [ \"a\" \"b\" \"c\" ]", "\"abc\""),
         ("builtins.genList (i: i * i) 4", "[ 0 1 4 9 ]"),
-        ("builtins.genList (i: i) 0", "[  ]"),
+        ("builtins.genList (i: i) 0", "[ ]"),
         ("builtins.all (x: x > 0) [ 1 2 3 ]", "true"),
         ("builtins.all (x: x > 1) [ 1 2 3 ]", "false"),
         ("builtins.any (x: x == 2) [ 1 2 3 ]", "true"),
@@ -295,7 +295,7 @@ fn test_eval_elem_concat_lists_and_sort() {
         ("builtins.elem { a = 1; } [ { a = 1; } ]", "true"),
         ("builtins.elem 1 [ ]", "false"),
         ("builtins.concatLists [ [ 1 2 ] [ ] [ 3 ] ]", "[ 1 2 3 ]"),
-        ("builtins.concatLists [ ]", "[  ]"),
+        ("builtins.concatLists [ ]", "[ ]"),
         ("builtins.sort (a: b: a < b) [ 3 1 2 5 4 ]", "[ 1 2 3 4 5 ]"),
         ("builtins.sort (a: b: a > b) [ 3 1 2 ]", "[ 3 2 1 ]"),
         ("builtins.sort (a: b: a < b) [ \"b\" \"c\" \"a\" ]", "[ \"a\" \"b\" \"c\" ]"),
@@ -581,9 +581,9 @@ fn test_eval_to_json() {
         (r#"builtins.toJSON "é""#, r#""é""#),
     ];
     for (src, expected_json) in cases {
-        let expected = format!("\"{}\"", expected_json);
         match eval_nix_source(src) {
-            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Ok(Value::Str(json)) => assert_eq!(json, expected_json, "{}", src),
+            Ok(other) => panic!("{}: expected a string, got {}", src, other.to_string_repr()),
             Err(e) => panic!("{}: {}", src, e),
         }
     }
@@ -806,5 +806,29 @@ fn test_eval_floats() {
     // Like Nix: no float + string, and floats are not interpolated.
     for bad in [r#"1.5 + "a""#, r#""x${1.5}""#, "1.0 / 0"] {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
+
+#[test]
+fn test_eval_value_printing() {
+    // Expected strings are nix-instantiate --eval --strict output.
+    let cases: &[(&str, &str)] = &[
+        ("[ ]", "[ ]"),
+        ("{ }", "{ }"),
+        ("{ a = [ ]; b = { }; }", "{ a = [ ]; b = { }; }"),
+        (r#""a\"b""#, r#""a\"b""#),
+        (r#""back\\slash""#, r#""back\\slash""#),
+        (r#""x\ny\tz\rw""#, r#""x\ny\tz\rw""#),
+        (r#""\${x}""#, r#""\${x}""#),
+        (r#""$x a$b{c $$""#, r#""$x a$b{c $$""#),
+        (r#"{ "a b" = 1; x-y = 2; "1a" = 3; _u = 4; "a'" = 5; "" = 6; }"#, r#"{ "" = 6; "1a" = 3; _u = 4; "a b" = 1; a' = 5; x-y = 2; }"#),
+        (r#"{ "if" = 1; "or" = 2; "true" = 3; "inherit" = 4; }"#, r#"{ "if" = 1; "inherit" = 4; or = 2; true = 3; }"#),
+        (r#"{ "x\"y" = [ "q\n" ]; }"#, r#"{ "x\"y" = [ "q\n" ]; }"#),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), *expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
     }
 }
