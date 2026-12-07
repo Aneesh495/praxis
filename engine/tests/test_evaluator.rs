@@ -557,3 +557,37 @@ fn test_eval_short_circuit_boolean_operators() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+// builtins.toJSON was missing, so lib/toml.nix could not quote string values.
+// Expected values are the JSON text itself; they were taken from
+// nix-instantiate --eval --strict (compared after decoding its string repr).
+#[test]
+fn test_eval_to_json() {
+    let cases = [
+        ("builtins.toJSON 1", "1"),
+        ("builtins.toJSON (-5)", "-5"),
+        ("builtins.toJSON true", "true"),
+        ("builtins.toJSON null", "null"),
+        (r#"builtins.toJSON """#, r#""""#),
+        ("builtins.toJSON []", "[]"),
+        ("builtins.toJSON { }", "{}"),
+        (
+            r#"builtins.toJSON { b = 1; a = [ 1 "x\"y" true null ]; }"#,
+            r#"{"a":[1,"x\"y",true,null],"b":1}"#,
+        ),
+        (r#"builtins.toJSON "tab\there\nnewline\\end""#, r#""tab\there\nnewline\\end""#),
+        (r#"builtins.toJSON [ { a = null; } ]"#, r#"[{"a":null}]"#),
+        (r#"builtins.toJSON { z = { y = [ ]; }; a = false; }"#, r#"{"a":false,"z":{"y":[]}}"#),
+        (r#"builtins.toJSON "é""#, r#""é""#),
+    ];
+    for (src, expected_json) in cases {
+        let expected = format!("\"{}\"", expected_json);
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in ["builtins.toJSON (x: x)", "builtins.toJSON { a = x: x; }"] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
