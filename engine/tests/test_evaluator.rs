@@ -938,3 +938,37 @@ fn test_eval_attr_builtins() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+// partition and groupBy. Expected values are from
+// nix-instantiate --eval --strict.
+#[test]
+fn test_eval_partition_group_by() {
+    let cases = [
+        ("builtins.partition (x: x > 2) [ 1 3 2 4 ]", "{ right = [ 3 4 ]; wrong = [ 1 2 ]; }"),
+        ("builtins.partition (x: true) [ ]", "{ right = [ ]; wrong = [ ]; }"),
+        (
+            r#"builtins.groupBy (s: builtins.substring 0 1 s) [ "apple" "avocado" "banana" "cherry" "blueberry" ]"#,
+            r#"{ a = [ "apple" "avocado" ]; b = [ "banana" "blueberry" ]; c = [ "cherry" ]; }"#,
+        ),
+        (
+            r#"builtins.groupBy (x: x.k) [ { k = "b"; v = 1; } { k = "a"; v = 2; } { k = "b"; v = 3; } ]"#,
+            r#"{ a = [ { k = "a"; v = 2; } ]; b = [ { k = "b"; v = 1; } { k = "b"; v = 3; } ]; }"#,
+        ),
+        ("builtins.groupBy (x: x) [ ]", "{ }"),
+        (r#"builtins.length (builtins.groupBy (x: "a") [ (throw "lazy") ]).a"#, "1"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in [
+        r#"builtins.length (builtins.partition (x: true) [ (throw "lazy") ]).right"#,
+        "builtins.partition (x: 1) [ 1 ]",
+        "builtins.partition (x: x > 2) 1",
+        "builtins.groupBy (x: 1) [ 1 ]",
+    ] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
