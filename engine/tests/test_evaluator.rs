@@ -757,3 +757,54 @@ fn test_eval_match_long_input() {
     let err = eval_nix_source(src).err().expect("should hit the backtracking limit");
     assert!(err.contains("backtracking limit"), "{}", err);
 }
+
+// Float literals were not parsed (9.8 was read as 9 followed by a selection
+// of attribute 8), so tests/nix/test_cve.nix (cvss = 9.8) could not run.
+// Expected values are from nix-instantiate --eval --strict.
+#[test]
+fn test_eval_floats() {
+    let cases = [
+        ("9.8", "9.8"),
+        ("1.0", "1"),
+        ("2.5e3", "2500"),
+        ("1.5e-7", "1.5e-07"),
+        ("123456789.0", "1.23457e+08"),
+        ("123456.0", "123456"),
+        ("0.1 + 0.2", "0.3"),
+        ("3.14159265358979", "3.14159"),
+        ("1 + 0.5", "1.5"),
+        ("2 * 1.5", "3"),
+        ("1 / 2.0", "0.5"),
+        ("7 / 2", "3"),
+        ("(-1.5)", "-1.5"),
+        ("(-0.0)", "0"),
+        ("1 == 1.0", "true"),
+        ("1.5 < 2", "true"),
+        ("2 > 1.5", "true"),
+        ("1.5 <= 1.5", "true"),
+        ("builtins.typeOf 1.5", r#""float""#),
+        ("builtins.isFloat 1.5", "true"),
+        ("builtins.isFloat 1", "false"),
+        ("builtins.isInt 1.0", "false"),
+        ("toString 1.5", r#""1.500000""#),
+        ("builtins.toJSON 9.8", r#""9.8""#),
+        ("builtins.toJSON 1.0", r#""1.0""#),
+        ("builtins.toJSON [ 1.5 2 ]", r#""[1.5,2]""#),
+        ("builtins.toJSON 1.0e20", r#""1e+20""#),
+        ("builtins.toJSON 1.5e-7", r#""1.5e-07""#),
+        ("{ cvss = 9.8; }.cvss >= 9.0", "true"),
+        ("builtins.sort (a: b: a < b) [ 2.5 1 1.5 ]", "[ 1 1.5 2.5 ]"),
+        ("builtins.elem 1.0 [ 1 ]", "true"),
+        ("{ a.b = 1; }.a.b", "1"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    // Like Nix: no float + string, and floats are not interpolated.
+    for bad in [r#"1.5 + "a""#, r#""x${1.5}""#, "1.0 / 0"] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
