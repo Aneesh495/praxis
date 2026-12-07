@@ -47,4 +47,20 @@ runner.runSuite "semver" [
     semver.satisfies "1.2.9" "~1.2.3" &&
     !semver.satisfies "1.3.0" "~1.2.3"
   ))
+
+  (runner.testCase "constraints_tolerate_whitespace" (_:
+    semver.satisfies "3.0.1" "< 3.0.8" &&
+    !semver.satisfies "3.0.8" "< 3.0.8" &&
+    semver.satisfies "2.1.0" ">= 2.0.0" &&
+    semver.satisfies "1.2.3" "= 1.2.3" &&
+    semver.satisfies "1.9.0" " ^1.2.3 " &&
+    semver.satisfies "1.2.9" "~ 1.2.3"
+  ))
+
+  (runner.testCase "malformed_constraints_never_match" (_:
+    !semver.satisfies "3.0.1" ">= garbage" &&
+    !semver.satisfies "3.0.1" "<= 1.2" &&
+    !semver.satisfies "3.0.1" "" &&
+    !semver.satisfies "not-a-version" ">= 0.0.0"
+  ))
 ]

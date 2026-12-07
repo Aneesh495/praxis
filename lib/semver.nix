@@ -165,42 +165,35 @@ rec {
   satisfies = versionStr: constraintStr:
     let
       v = parse versionStr;
-      c = constraintStr;
+      # Strip surrounding whitespace so "< 2.0.0" and "<2.0.0" mean the same thing.
+      trim = str:
+        let m = builtins.match "[ 	]*(.*[^ 	])?[ 	]*" str;
+        in if m == null || builtins.head m == null then "" else builtins.head m;
+      c = trim constraintStr;
+      opLen =
+        if builtins.elem (builtins.substring 0 2 c) [ ">=" "<=" ] then 2
+        else if builtins.elem (builtins.substring 0 1 c) [ ">" "<" "^" "~" "=" ] then 1
+        else 0;
+      op = builtins.substring 0 opLen c;
+      target = parse (trim (builtins.substring opLen (builtins.stringLength c - opLen) c));
+      cmp = compare v target;
     in
-    if !v.valid then false
-    else if builtins.substring 0 2 c == ">=" then
-      let target = parse (builtins.substring 2 (builtins.stringLength c - 2) c);
-      in compare v target >= 0
-    else if builtins.substring 0 2 c == "<=" then
-      let target = parse (builtins.substring 2 (builtins.stringLength c - 2) c);
-      in compare v target <= 0
-    else if builtins.substring 0 1 c == ">" then
-      let target = parse (builtins.substring 1 (builtins.stringLength c - 1) c);
-      in compare v target > 0
-    else if builtins.substring 0 1 c == "<" then
-      let target = parse (builtins.substring 1 (builtins.stringLength c - 1) c);
-      in compare v target < 0
-    else if builtins.substring 0 1 c == "^" then
-      let
-        target = parse (builtins.substring 1 (builtins.stringLength c - 1) c);
-      in
-      if !target.valid then false
-      else if target.major > 0 then
-        v.major == target.major && compare v target >= 0
+    # An unparseable version or constraint never matches. Before, a malformed
+    # target parsed as 0.0.0, so ">= garbage" matched every version.
+    if !v.valid || !target.valid then false
+    else if op == ">=" then cmp >= 0
+    else if op == "<=" then cmp <= 0
+    else if op == ">" then cmp > 0
+    else if op == "<" then cmp < 0
+    else if op == "^" then
+      if target.major > 0 then
+        v.major == target.major && cmp >= 0
       else if target.minor > 0 then
         v.major == 0 && v.minor == target.minor && v.patch >= target.patch
       else
         v.major == 0 && v.minor == 0 && v.patch == target.patch
-    else if builtins.substring 0 1 c == "~" then
-      let
-        target = parse (builtins.substring 1 (builtins.stringLength c - 1) c);
-      in
-      if !target.valid then false
-      else v.major == target.major && v.minor == target.minor && v.patch >= target.patch
+    else if op == "~" then
+      v.major == target.major && v.minor == target.minor && v.patch >= target.patch
     else
-      let
-        cleanTarget = if builtins.substring 0 1 c == "=" then builtins.substring 1 (builtins.stringLength c - 1) c else c;
-        target = parse cleanTarget;
-      in
-      compare v target == 0;
+      cmp == 0;
 }
