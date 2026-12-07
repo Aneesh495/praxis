@@ -690,3 +690,70 @@ fn test_eval_try_eval() {
         assert!(eval_nix_source(src).is_err(), "{} should fail", src);
     }
 }
+
+// builtins.match was missing, so six pure Nix suites (cgroup, database,
+// semver, systemd, toml, yaml) and lib/semver.nix could not run under praxis.
+// Expected values are from nix-instantiate --eval --strict.
+#[test]
+fn test_eval_match() {
+    let cases = [
+        (r#"builtins.match "ab" "abc""#, "null"),
+        (r#"builtins.match "a(b)c" "abc""#, r#"[ "b" ]"#),
+        (r#"builtins.match "(a)|(b)" "b""#, r#"[ null "b" ]"#),
+        (r#"builtins.match "(a*)(a*)" "aaa""#, r#"[ "aaa" "" ]"#),
+        (r#"builtins.match "(a|ab)(c|bcd)(d*)" "abcd""#, r#"[ "a" "bcd" "" ]"#),
+        (r#"builtins.match ".*=$" "key=v""#, "null"),
+        (r#"builtins.match "[ 	]*(.*[^ 	])?[ 	]*" "  1.2.3  ""#, r#"[ "1.2.3" ]"#),
+        (r#"builtins.match "[ 	]*(.*[^ 	])?[ 	]*" "   ""#, "[ null ]"),
+        (r#"builtins.match "([0-9]+)\\.([0-9]+)\\.([0-9]+)" "10.2.33""#, r#"[ "10" "2" "33" ]"#),
+        (r#"builtins.match "[[:alpha:]]+[[:digit:]]{2,3}" "abc1234""#, "null"),
+        (r#"builtins.match "x(y)?z" "xz""#, "[ null ]"),
+        (r#"builtins.match "((a)|b)+" "ab""#, r#"[ "b" "a" ]"#),
+        (r#"builtins.match "(a+)+b" "aaab""#, r#"[ "aaa" ]"#),
+        (r#"builtins.match "(a)(b)?" "a""#, r#"[ "a" null ]"#),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    // Patterns that match without groups give an empty list.
+    for src in [
+        r#"builtins.match "[[:alpha:]]+[[:digit:]]{2,3}" "abc123""#,
+        r#"builtins.match "a{2,}" "aaaa""#,
+        r#"builtins.match "[^a-c]+" "def""#,
+        r#"builtins.match "[]a]+" "]a]""#,
+        r#"builtins.match "[a-]+" "a-a""#,
+        r#"builtins.match ".*[[]server[]].*" "x\n[server]\ny""#,
+        r#"builtins.match "^abc$" "abc""#,
+        r#"builtins.match "a|" """#,
+    ] {
+        match eval_nix_source(src) {
+            Ok(Value::List(items)) => assert!(items.is_empty(), "{}", src),
+            Ok(v) => panic!("{}: expected [ ], got {}", src, v.to_string_repr()),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in [
+        r#"builtins.match "a{" "a""#,
+        r#"builtins.match "(" "a""#,
+        r#"builtins.match "*a" "a""#,
+        r#"builtins.match "[a" "a""#,
+        r#"builtins.match 1 "a""#,
+        r#"builtins.match "a" 1"#,
+    ] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
+
+// Matching recurses per atom; it runs on a large-stack worker thread so long
+// inputs work, and inputs past the backtracking limit fail cleanly.
+#[test]
+fn test_eval_match_long_input() {
+    let src = r#"let s = builtins.concatStringsSep "" (builtins.genList (i: "ab") 50000); in builtins.match "(ab)*" s"#;
+    assert_eq!(eval_nix_source(src).ok().map(|v| v.to_string_repr()).as_deref(), Some(r#"[ "ab" ]"#));
+    let src = r#"let s = builtins.concatStringsSep "" (builtins.genList (i: "ab") 300000); in builtins.match "(ab)*" s"#;
+    let err = eval_nix_source(src).err().expect("should hit the backtracking limit");
+    assert!(err.contains("backtracking limit"), "{}", err);
+}
