@@ -905,3 +905,36 @@ fn test_eval_arithmetic_builtins() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+// getAttr, catAttrs, intersectAttrs and functionArgs. Expected values are
+// from nix-instantiate --eval --strict.
+#[test]
+fn test_eval_attr_builtins() {
+    let cases = [
+        (r#"builtins.getAttr "a" { a = 1; b = 2; }"#, "1"),
+        (r#"builtins.getAttr ("a" + "b") { ab = [ 1 ]; }"#, "[ 1 ]"),
+        (r#"builtins.getAttr "y" { x = throw "lazy"; y = 1; }"#, "1"),
+        (r#"builtins.catAttrs "a" [ { a = 1; } { b = 0; } { a = 2; } ]"#, "[ 1 2 ]"),
+        (r#"builtins.length (builtins.catAttrs "a" [ { a = throw "lazy"; } ])"#, "1"),
+        (r#"builtins.intersectAttrs { a = 0; b = 0; } { b = 2; c = 3; a = 1; }"#, "{ a = 1; b = 2; }"),
+        (r#"builtins.attrNames (builtins.intersectAttrs { x = throw "names only"; } { x = 1; })"#, r#"[ "x" ]"#),
+        ("builtins.functionArgs ({ a, b ? 1, ... }: a)", "{ a = false; b = true; }"),
+        ("builtins.functionArgs (args@{ pkgs, lib ? null }: 1)", "{ lib = true; pkgs = false; }"),
+        ("builtins.functionArgs (x: x)", "{ }"),
+        ("builtins.functionArgs builtins.map", "{ }"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in [
+        r#"builtins.getAttr "z" { a = 1; }"#,
+        "builtins.getAttr 1 { }",
+        r#"builtins.catAttrs "a" [ 1 ]"#,
+        "builtins.functionArgs 1",
+    ] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
