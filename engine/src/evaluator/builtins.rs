@@ -6,7 +6,7 @@ use super::value::Value;
 
 pub fn builtin_arity(name: &str) -> usize {
     match name {
-        "substring" | "foldl'" => 3,
+        "substring" | "foldl'" | "replaceStrings" => 3,
         "elemAt" | "hasAttr" | "concatStringsSep" => 2,
         "map" | "filter" | "genList" | "all" | "any" | "concatMap" => 2,
         "elem" | "sort" => 2,
@@ -223,6 +223,69 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
                 Ok(out)
             }
             Ok(Value::List(merge_sort(items, &less)?))
+        }
+        "replaceStrings" => {
+            // Nix semantics: scan the subject left to right; at each position
+            // try the `from` strings in order and take the first match (an
+            // empty `from` always matches and also copies the current
+            // character). Only the `from`/`to` entries that are actually
+            // consulted are forced and type-checked.
+            let from = list_arg(name, &force(&args[0])?)?.clone();
+            let to = list_arg(name, &force(&args[1])?)?.clone();
+            if from.len() != to.len() {
+                return Err("builtins.replaceStrings: 'from' and 'to' arguments have different lengths".to_string());
+            }
+            let subject = match force(&args[2])? {
+                Value::Str(s) => s,
+                other => return Err(format!("builtins.replaceStrings: expected a string but found {}", other.type_of())),
+            };
+            let string_elem = |v: &Value, force: Force| -> Result<String, String> {
+                match force(v)? {
+                    Value::Str(s) => Ok(s),
+                    other => Err(format!("builtins.replaceStrings: expected a string but found {}", other.type_of())),
+                }
+            };
+            let mut from_cache: Vec<Option<String>> = vec![None; from.len()];
+            let mut out = String::new();
+            let mut p = 0usize;
+            loop {
+                let mut matched = false;
+                for i in 0..from.len() {
+                    if from_cache[i].is_none() {
+                        from_cache[i] = Some(string_elem(&from[i], force)?);
+                    }
+                    let f = from_cache[i].as_deref().unwrap_or("");
+                    if subject[p..].starts_with(f) {
+                        out.push_str(&string_elem(&to[i], force)?);
+                        matched = true;
+                        if f.is_empty() {
+                            if p < subject.len() {
+                                let c = subject[p..].chars().next().unwrap();
+                                out.push(c);
+                                p += c.len_utf8();
+                            } else {
+                                p += 1;
+                            }
+                        } else {
+                            p += f.len();
+                        }
+                        break;
+                    }
+                }
+                if !matched {
+                    if p < subject.len() {
+                        let c = subject[p..].chars().next().unwrap();
+                        out.push(c);
+                        p += c.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                if p > subject.len() {
+                    break;
+                }
+            }
+            Ok(Value::Str(out))
         }
         "genericClosure" => {
             // Worklist closure: items are visited in order, an item whose
@@ -488,7 +551,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "isAttrs", "isList", "isString", "isInt", "isBool", "isFunction",
         "typeOf", "toString", "map", "filter", "foldl'", "genList", "all",
         "any", "concatMap", "elem", "concatLists", "sort",
-        "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure",
+        "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings",
     ];
     for b in builtins {
         map.insert(
