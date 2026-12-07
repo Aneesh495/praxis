@@ -94,12 +94,12 @@ impl Evaluator {
                 let mut map = BTreeMap::new();
 
                 for entry in entries {
-                    if let Some(first_key) = entry.path.first() {
-                        let thunk = Value::thunk(entry.value.clone(), eval_scope.clone());
-                        map.insert(first_key.clone(), thunk.clone());
-                        if *is_rec {
-                            eval_scope.insert(first_key.clone(), thunk);
-                        }
+                    let thunk = Value::thunk(entry.value.clone(), eval_scope.clone());
+                    insert_attr_path(&mut map, &entry.path, thunk)?;
+                }
+                if *is_rec {
+                    for (key, value) in &map {
+                        eval_scope.insert(key.clone(), value.clone());
                     }
                 }
 
@@ -108,11 +108,13 @@ impl Evaluator {
 
             Expr::LetIn { bindings, body } => {
                 let let_scope = scope.child();
+                let mut map = BTreeMap::new();
                 for entry in bindings {
-                    if let Some(first_key) = entry.path.first() {
-                        let thunk = Value::thunk(entry.value.clone(), let_scope.clone());
-                        let_scope.insert(first_key.clone(), thunk);
-                    }
+                    let thunk = Value::thunk(entry.value.clone(), let_scope.clone());
+                    insert_attr_path(&mut map, &entry.path, thunk)?;
+                }
+                for (key, value) in map {
+                    let_scope.insert(key, value);
                 }
                 self.eval(body, &let_scope)
             }
@@ -381,5 +383,32 @@ impl Evaluator {
             }
             _ => Ok(false),
         }
+    }
+}
+
+/// Binds a (possibly dotted) attribute path, so { a.b = 1; a.c = 2; } builds
+/// { a = { b = 1; c = 2; }; } as in Nix rather than keeping only the first key.
+fn insert_attr_path(
+    map: &mut BTreeMap<String, Value>,
+    path: &[String],
+    value: Value,
+) -> Result<(), String> {
+    let (first, rest) = match path.split_first() {
+        Some(split) => split,
+        None => return Err("Empty attribute path".to_string()),
+    };
+    if rest.is_empty() {
+        if map.contains_key(first) {
+            return Err(format!("Attribute '{}' already defined", first));
+        }
+        map.insert(first.clone(), value);
+        return Ok(());
+    }
+    let nested = map
+        .entry(first.clone())
+        .or_insert_with(|| Value::Attrs(BTreeMap::new()));
+    match nested {
+        Value::Attrs(inner) => insert_attr_path(inner, rest, value),
+        _ => Err(format!("Attribute '{}' already defined", first)),
     }
 }
