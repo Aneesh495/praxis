@@ -113,6 +113,10 @@ impl Linter {
                 self.traverse(body, warnings);
             }
 
+            Expr::HasAttr { expr, .. } => {
+                self.traverse(expr, warnings);
+            }
+
             Expr::Lit(_) | Expr::Ident(_) => {}
         }
     }
@@ -160,6 +164,9 @@ impl Linter {
                 if let Some(d) = default {
                     self.collect_identifiers(d, idents);
                 }
+            }
+            Expr::HasAttr { expr, .. } => {
+                self.collect_identifiers(expr, idents);
             }
             _ => {}
         }

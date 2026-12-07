@@ -280,10 +280,6 @@ impl Evaluator {
                         (Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(a || b)),
                         _ => Err("Operands of '||' must be booleans".to_string()),
                     },
-                    BinaryOp::HasAttr => match (l_val, r_val) {
-                        (Value::Attrs(attrs), Value::Str(key)) => Ok(Value::Bool(attrs.contains_key(&key))),
-                        _ => Err("Left of '?' must be set and right must be string".to_string()),
-                    },
                     BinaryOp::Implies => match (l_val, r_val) {
                         (Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(!a || b)),
                         _ => Err("Operands of '->' must be booleans".to_string()),
@@ -339,6 +335,21 @@ impl Evaluator {
                 let with_scope = scope.child();
                 with_scope.add_with(env_val);
                 self.eval(body, &with_scope)
+            }
+
+            Expr::HasAttr { expr, path } => {
+                let mut current = self.force(&self.eval(expr, scope)?)?;
+                for segment in path {
+                    let next = match &current {
+                        Value::Attrs(attrs) => match attrs.get(segment) {
+                            Some(val) => self.force(val)?,
+                            None => return Ok(Value::Bool(false)),
+                        },
+                        _ => return Ok(Value::Bool(false)),
+                    };
+                    current = next;
+                }
+                Ok(Value::Bool(true))
             }
 
             Expr::Assert { cond, body } => {
