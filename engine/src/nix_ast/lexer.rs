@@ -234,6 +234,18 @@ impl<'a> Lexer<'a> {
                             self.advance();
                             s.push('$');
                         }
+                        // ''\x escapes x: ''\n, ''\r and ''\t are control
+                        // characters and any other character stands for itself.
+                        Some('\\') => {
+                            self.advance();
+                            match self.advance() {
+                                Some('n') => s.push('\n'),
+                                Some('r') => s.push('\r'),
+                                Some('t') => s.push('\t'),
+                                Some(other) => s.push(other),
+                                None => break,
+                            }
+                        }
                         _ => return Ok(Self::string_token(parts, s)),
                     }
                 } else if c == '$' && self.peek() == Some('{') {
