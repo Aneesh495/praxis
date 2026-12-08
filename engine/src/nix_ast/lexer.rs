@@ -169,28 +169,12 @@ impl<'a> Lexer<'a> {
                 }
                 '"' => {
                     src.push(c);
-                    while let Some(d) = self.advance() {
-                        src.push(d);
-                        if d == '\\' {
-                            if let Some(e) = self.advance() {
-                                src.push(e);
-                            }
-                        } else if d == '"' {
-                            break;
-                        }
-                    }
+                    self.copy_string_body(&mut src)?;
                 }
                 '\'' if self.peek() == Some('\'') => {
-                    src.push_str("''");
                     self.advance();
-                    while let Some(d) = self.advance() {
-                        src.push(d);
-                        if d == '\'' && self.peek() == Some('\'') {
-                            src.push('\'');
-                            self.advance();
-                            break;
-                        }
-                    }
+                    src.push_str("''");
+                    self.copy_indented_string_body(&mut src)?;
                 }
                 '#' => {
                     while let Some(d) = self.advance() {
@@ -200,7 +184,93 @@ impl<'a> Lexer<'a> {
                         }
                     }
                 }
+                '/' if self.peek() == Some('*') => {
+                    // Block comment: dropped, like a line comment.
+                    self.advance();
+                    while let Some(d) = self.advance() {
+                        if d == '*' && self.peek() == Some('/') {
+                            self.advance();
+                            src.push(' ');
+                            break;
+                        }
+                    }
+                }
                 _ => src.push(c),
+            }
+        }
+        Err("Unterminated string interpolation".to_string())
+    }
+
+    /// Copies a nested ${ ... } (its ${ already copied) into `src`, so a
+    /// string inside it can hold quotes and braces of its own.
+    fn copy_nested_interpolation(&mut self, src: &mut String) -> Result<(), String> {
+        let inner = self.read_interpolation()?;
+        src.push_str(&inner);
+        src.push('}');
+        Ok(())
+    }
+
+    /// Copies the rest of a "..." string, after its opening quote, into
+    /// `src`. Backslash escapes, $$ (which never starts an interpolation)
+    /// and nested interpolations are kept intact.
+    fn copy_string_body(&mut self, src: &mut String) -> Result<(), String> {
+        while let Some(d) = self.advance() {
+            src.push(d);
+            match d {
+                '\\' => {
+                    if let Some(e) = self.advance() {
+                        src.push(e);
+                    }
+                }
+                '"' => return Ok(()),
+                '$' if self.peek() == Some('$') => {
+                    self.advance();
+                    src.push('$');
+                }
+                '$' if self.peek() == Some('{') => {
+                    self.advance();
+                    src.push('{');
+                    self.copy_nested_interpolation(src)?;
+                }
+                _ => {}
+            }
+        }
+        Err("Unterminated string interpolation".to_string())
+    }
+
+    /// Copies the rest of a ''...'' string, after its opening quotes, into
+    /// `src`. The escapes ''', ''$ and ''\x do not end the string, and
+    /// nested interpolations are kept intact.
+    fn copy_indented_string_body(&mut self, src: &mut String) -> Result<(), String> {
+        while let Some(d) = self.advance() {
+            src.push(d);
+            match d {
+                '\'' if self.peek() == Some('\'') => {
+                    self.advance();
+                    src.push('\'');
+                    match self.peek() {
+                        Some('\'') | Some('$') => {
+                            src.push(self.advance().unwrap());
+                        }
+                        Some('\\') => {
+                            src.push(self.advance().unwrap());
+                            if let Some(e) = self.advance() {
+                                src.push(e);
+                            }
+                        }
+                        _ => return Ok(()),
+                    }
+                }
+                '$' if self.peek() == Some('$') => {
+                    self.advance();
+                    src.push('$');
+                }
+                '$' if self.peek() == Some('{') => {
+                    self.advance();
+                    src.push('{');
+                    self.copy_nested_interpolation(src)?;
+                }
+                _ => {}
             }
         }
         Err("Unterminated string interpolation".to_string())
