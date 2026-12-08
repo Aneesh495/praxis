@@ -1251,3 +1251,30 @@ fn test_eval_float_literal_forms() {
     // 0. is not a float in Nix: the dot starts an attribute selection.
     assert!(eval_nix_source("0.").is_err());
 }
+
+// Strings nested inside an interpolation keep their own escapes and
+// interpolations, so a quote or brace inside them does not end the outer
+// ${ ... }. Expected values are from nix-instantiate --eval --strict (Nix 2.26.3).
+#[test]
+fn test_eval_interpolation_nested_strings() {
+    let d = '$';
+    let cases = [
+        ("\"D{ ''a'''b'' }\"", r#""a''b""#),
+        ("\"D{ ''a''D{\"x\"}b'' }\"", r#""a\D{\"x\"}b""#),
+        ("\"D{ ''a''\\nb'' }\"", r#""a\nb""#),
+        ("\"D{ \"aD{ \"}\" }b\" }\"", r#""a}b""#),
+        ("\"D{ ''aD{ ''}'' }b'' }\"", r#""a}b""#),
+        ("\"D{ ''xD{ \"''\" }y'' }\"", r#""x''y""#),
+        ("''D{ ''in'''ner'' }''", r#""in''ner""#),
+        ("\"D{ /* } */ \"ok\" }\"", r#""ok""#),
+        ("\"D{ \"D{ \"D{ \"deep\" }\" }\" }\"", r#""deep""#),
+    ];
+    for (src, expected) in cases {
+        let src = src.replace('D', &d.to_string());
+        let expected = expected.replace('D', &d.to_string());
+        match eval_nix_source(&src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+}
