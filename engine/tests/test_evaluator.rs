@@ -1195,3 +1195,32 @@ fn test_eval_indented_string_escapes() {
     }
     assert!(eval_nix_source(r#"''a''\"#).is_err());
 }
+
+// Indented strings strip their common indentation like Nix. Expected
+// values are from nix-instantiate --eval --strict (Nix 2.26.3).
+#[test]
+fn test_eval_indented_string_indentation() {
+    let cases = [
+        ("''\n  a\n    b\n''", r#""a\n  b\n""#),
+        ("''  a\n  b''", r#""a\nb""#),
+        ("''\n\ta\n''", r#""\ta\n""#),
+        ("''\n  a\n  ''", r#""a\n""#),
+        ("''\n  a\n  b''", r#""a\nb""#),
+        ("''\n\n  a\n\n''", r#""\na\n\n""#),
+        ("''   \n  a''", r#""a""#),
+        ("''\n    x\n  ''\\ y\n''", r#""  x\n y\n""#),
+        // An escaped newline starts a new line for stripping, as in Nix.
+        ("''\n  a ''\\n  b\n''", r#""a \nb\n""#),
+        ("''''", r#""""#),
+        ("''\n''", r#""""#),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{:?}", src),
+            Err(e) => panic!("{:?}: {}", src, e),
+        }
+    }
+    // Interpolations count as line content for the minimum indentation.
+    let src = "let x = \"v\"; in ''\n    INTERP\n  y\n''".replace("INTERP", &format!("{}{{x}}", '$'));
+    assert_eq!(eval_nix_source(&src).unwrap().to_string_repr(), r#""  v\ny\n""#);
+}
