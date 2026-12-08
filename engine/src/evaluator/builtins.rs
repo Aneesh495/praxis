@@ -549,6 +549,10 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
                 Err("builtins.substring requires 3 arguments".to_string())
             }
         }
+        "fromJSON" => {
+            let text = string_arg(name, &args[0])?;
+            super::json::parse(text).map_err(|e| format!("builtins.fromJSON: {}", e))
+        }
         "concatStringsSep" => {
             if args.len() >= 2 {
                 if let (Value::Str(sep), Value::List(l)) = (&args[0], &args[1]) {
@@ -752,7 +756,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
         "isNull", "throw", "abort", "baseNameOf", "dirOf",
         "seq", "deepSeq", "tryEval", "match", "isFloat",
-        "split",
+        "split", "fromJSON",
         "partition", "groupBy",
         "getAttr", "catAttrs", "intersectAttrs", "functionArgs",
         "add", "sub", "mul", "div", "lessThan", "bitAnd", "bitOr", "bitXor",
