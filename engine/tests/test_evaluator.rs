@@ -1150,3 +1150,25 @@ fn test_eval_substring_counts_bytes() {
         }
     }
 }
+
+// In a double-quoted string, a backslash before any character other than
+// n, r or t yields that character. Expected values are from
+// nix-instantiate --eval --strict (Nix 2.26.3).
+#[test]
+fn test_eval_unknown_string_escapes() {
+    let cases = [
+        (r#""a\qb""#, r#""aqb""#),
+        (r#""\u00e9""#, r#""u00e9""#),
+        (r#""a\{b""#, r#""a{b""#),
+        (r#""a\'b""#, r#""a'b""#),
+        (r#"builtins.stringLength "\a""#, "1"),
+        (r#""\\" + "\"" + "\$""#, r#""\\\"$""#),
+        (r#""a\nb\tc""#, r#""a\nb\tc""#),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+}
