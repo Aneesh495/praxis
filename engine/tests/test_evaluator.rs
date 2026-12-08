@@ -1224,3 +1224,30 @@ fn test_eval_indented_string_indentation() {
     let src = "let x = \"v\"; in ''\n    INTERP\n  y\n''".replace("INTERP", &format!("{}{{x}}", '$'));
     assert_eq!(eval_nix_source(&src).unwrap().to_string_repr(), r#""  v\ny\n""#);
 }
+
+// Float literals in every form Nix accepts: 1., .5, 1.e2 and friends.
+// Expected values are from nix-instantiate --eval --strict (Nix 2.26.3).
+#[test]
+fn test_eval_float_literal_forms() {
+    let cases = [
+        ("1.5 + .5", "2"),
+        ("builtins.typeOf 1.", r#""float""#),
+        ("1. + 1", "2"),
+        (".25e2", "25"),
+        ("1.e2", "100"),
+        ("10.", "10"),
+        ("[ 1. 2 ]", "[ 1 2 ]"),
+        ("[ .5 ]", "[ 0.5 ]"),
+        ("builtins.toJSON .125", r#""0.125""#),
+        ("0 - .5", "-0.5"),
+        ("let a = { b = 2; }; in a.b", "2"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    // 0. is not a float in Nix: the dot starts an attribute selection.
+    assert!(eval_nix_source("0.").is_err());
+}

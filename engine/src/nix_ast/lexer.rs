@@ -320,8 +320,11 @@ impl<'a> Lexer<'a> {
             });
         }
 
-        // Numbers
-        if ch.is_numeric() {
+        // Numbers. Nix's float rule is
+        // (([1-9][0-9]*\.[0-9]*)|(0?\.[0-9]+))([Ee][+-]?[0-9]+)?
+        // so 1., 1.5, 0.5, .5 and 2.5e3 are floats, while 0. is not.
+        let starts_fraction = ch == '.' && self.peek_next().map_or(false, |c| c.is_ascii_digit());
+        if ch.is_numeric() || starts_fraction {
             let mut num_str = String::new();
             while let Some(c) = self.peek() {
                 if c.is_numeric() {
@@ -331,13 +334,14 @@ impl<'a> Lexer<'a> {
                     break;
                 }
             }
-            // A fractional part (digits after a '.') makes it a float, as
-            // does an exponent after it: 9.8, 2.5e3, 1.0e-7. Without digits
-            // after the '.', it is attribute selection or an error.
             let next_is_digit = |lexer: &Self, offset: usize| {
                 lexer.chars.get(lexer.pos + offset).map_or(false, |c| c.is_ascii_digit())
             };
-            if self.peek() == Some('.') && next_is_digit(self, 1) {
+            let leading_nonzero = num_str.chars().next().map_or(false, |c| c != '0');
+            if self.peek() == Some('.') && (next_is_digit(self, 1) || leading_nonzero) {
+                if num_str.is_empty() {
+                    num_str.push('0');
+                }
                 num_str.push('.');
                 self.advance();
                 while let Some(c) = self.peek().filter(|c| c.is_ascii_digit()) {
