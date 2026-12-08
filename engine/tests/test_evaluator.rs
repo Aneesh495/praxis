@@ -1102,3 +1102,31 @@ fn test_eval_from_json() {
     let deep = format!("builtins.length (builtins.fromJSON \"{}{}\")", "[".repeat(1000), "]".repeat(1000));
     assert_eq!(eval_nix_source(&deep).map(|v| v.to_string_repr()), Ok("1".to_string()));
 }
+
+// builtins.zipAttrsWith. Expected values are from nix-instantiate --eval --strict.
+#[test]
+fn test_eval_zip_attrs_with() {
+    let cases = [
+        ("builtins.zipAttrsWith (n: v: v) [ { a = 1; } { a = 2; b = 3; } ]", "{ a = [ 1 2 ]; b = [ 3 ]; }"),
+        ("builtins.zipAttrsWith (n: v: n) [ { b = 1; } { a = 2; } ]", r#"{ a = "a"; b = "b"; }"#),
+        ("builtins.zipAttrsWith (n: v: builtins.length v) [ { a = 1; b = 2; } { a = 3; } { a = 4; c = 5; } ]", "{ a = 3; b = 1; c = 1; }"),
+        ("builtins.zipAttrsWith (n: v: v) [ ]", "{ }"),
+        ("builtins.zipAttrsWith (n: v: v) [ { } { } ]", "{ }"),
+        ("builtins.zipAttrsWith (n: builtins.foldl' (a: b: a + b) 0) [ { x = 1; y = 10; } { x = 2; } { y = 20; } ]", "{ x = 3; y = 30; }"),
+        // The collected values stay lazy.
+        (r#"builtins.length (builtins.zipAttrsWith (n: v: v) [ { a = throw "lazy"; } ]).a"#, "1"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in [
+        "builtins.zipAttrsWith (n: v: v) [ 1 ]",
+        "builtins.zipAttrsWith (n: v: v) { a = 1; }",
+        "builtins.zipAttrsWith 1 [ { a = 1; } ]",
+    ] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
