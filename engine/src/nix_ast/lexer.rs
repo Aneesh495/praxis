@@ -366,12 +366,12 @@ impl<'a> Lexer<'a> {
         }
 
         // Identifiers and Keywords
-        if ch.is_alphabetic() || ch == '_' {
+        if ch.is_ascii_alphabetic() || ch == '_' {
             let mut ident = String::new();
             while let Some(c) = self.peek() {
                 // Nix identifiers match [a-zA-Z_][a-zA-Z0-9_'-]*, so primes such
                 // as foldl' or acc' are part of the name.
-                if c.is_alphanumeric() || c == '_' || c == '-' || c == '\'' {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '\'' {
                     ident.push(c);
                     self.advance();
                 } else {
@@ -399,10 +399,10 @@ impl<'a> Lexer<'a> {
         // (([1-9][0-9]*\.[0-9]*)|(0?\.[0-9]+))([Ee][+-]?[0-9]+)?
         // so 1., 1.5, 0.5, .5 and 2.5e3 are floats, while 0. is not.
         let starts_fraction = ch == '.' && self.peek_next().map_or(false, |c| c.is_ascii_digit());
-        if ch.is_numeric() || starts_fraction {
+        if ch.is_ascii_digit() || starts_fraction {
             let mut num_str = String::new();
             while let Some(c) = self.peek() {
-                if c.is_numeric() {
+                if c.is_ascii_digit() {
                     num_str.push(c);
                     self.advance();
                 } else {
@@ -485,7 +485,7 @@ impl<'a> Lexer<'a> {
         if ch == '.' && (self.peek_next() == Some('/') || (self.peek_next() == Some('.') && self.chars.get(self.pos + 2) == Some(&'/'))) {
             let mut path = String::new();
             while let Some(c) = self.peek() {
-                if c.is_alphanumeric() || c == '.' || c == '/' || c == '-' || c == '_' {
+                if c.is_ascii_alphanumeric() || c == '.' || c == '/' || c == '-' || c == '_' {
                     path.push(c);
                     self.advance();
                 } else {
@@ -503,10 +503,10 @@ impl<'a> Lexer<'a> {
         // `/*` stay an operator and a comment).
         if ch == '/' {
             if let Some(next) = self.peek_next() {
-                if next.is_alphanumeric() || next == '.' || next == '_' || next == '-' {
+                if next.is_ascii_alphanumeric() || next == '.' || next == '_' || next == '-' {
                     let mut path = String::new();
                     while let Some(c) = self.peek() {
-                        if c.is_alphanumeric() || c == '.' || c == '/' || c == '-' || c == '_' || c == '+' {
+                        if c.is_ascii_alphanumeric() || c == '.' || c == '/' || c == '-' || c == '_' || c == '+' {
                             path.push(c);
                             self.advance();
                         } else {

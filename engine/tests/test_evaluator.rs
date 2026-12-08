@@ -1360,3 +1360,28 @@ fn test_eval_version_builtins() {
         }
     }
 }
+
+// Identifiers, numbers and path literals are ASCII-only in Nix:
+// [a-zA-Z_][a-zA-Z0-9_'-]*, [0-9]+ and [a-zA-Z0-9._+-]. Other letters and
+// digits are a syntax error, while strings may hold any text.
+#[test]
+fn test_lexer_ascii_only_identifiers_and_numbers() {
+    for src in ["let café = 1; in café", "let x\u{663} = 2; in x\u{663}", "\u{663}", "1\u{663}", "let \u{1c5} = 1; in 1"] {
+        match eval_nix_source(src) {
+            Err(e) => assert!(e.contains("Unexpected character"), "{}: {}", src, e),
+            Ok(v) => panic!("{} should not parse, got {}", src, v.to_string_repr()),
+        }
+    }
+    let cases = [
+        ("let a'-_9 = 4; in a'-_9", "4"),
+        (r#"let s = "été"; in builtins.stringLength s"#, "5"),
+        (r#"{ "é" = 1; }."é""#, "1"),
+        ("12 + 30", "42"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+}
