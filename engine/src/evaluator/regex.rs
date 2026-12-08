@@ -297,6 +297,91 @@ pub fn run_match(pattern: &str, text: &str) -> Result<Option<Vec<Option<String>>
     worker.join().map_err(|_| "regex worker panicked".to_string())?
 }
 
+/// Matches found by `Regex::split`: start, end and captures of each, in order.
+pub type SplitMatches = Vec<(usize, usize, Captures)>;
+
+impl Regex {
+    /// The longest match starting exactly at `start` (POSIX leftmost-longest),
+    /// optionally requiring it to be non-empty. Among equally long matches
+    /// the first one found keeps its captures.
+    fn longest_at(&self, text: &[char], start: usize, non_empty: bool) -> Option<(Captures, usize)> {
+        let mut caps: Captures = vec![None; self.groups];
+        let mut best: Option<(Captures, usize)> = None;
+        let mut k = |end: usize, caps: &mut Captures| {
+            if (!non_empty || end > start) && best.as_ref().map_or(true, |(_, e)| end > *e) {
+                best = Some((caps.clone(), end));
+            }
+            // Keep exploring for a longer match unless this one already
+            // reaches the end of the text.
+            end == text.len()
+        };
+        m(&self.root, text, start, &mut caps, &mut k);
+        best
+    }
+
+    /// All matches in `text`, walked the way Nix's builtins.split walks
+    /// them with std::sregex_iterator: each match is the leftmost-longest one
+    /// from the current position, and after an empty match the next one must
+    /// be non-empty at the same position or start further on.
+    pub fn find_all(&self, text: &[char]) -> Result<SplitMatches, String> {
+        TOO_DEEP.with(|t| t.set(false));
+        let mut found = Vec::new();
+        let mut pos = 0;
+        let mut prev_empty = false;
+        loop {
+            let mut next = None;
+            if prev_empty {
+                match self.longest_at(text, pos, true) {
+                    Some((caps, end)) => next = Some((pos, end, caps)),
+                    None => pos += 1,
+                }
+            }
+            if next.is_none() {
+                next = (pos..=text.len()).find_map(|s| self.longest_at(text, s, false).map(|(caps, end)| (s, end, caps)));
+            }
+            if TOO_DEEP.with(|t| t.get()) {
+                return Err("input too long for this regular expression (backtracking limit)".to_string());
+            }
+            match next {
+                None => break,
+                Some((start, end, caps)) => {
+                    prev_empty = start == end;
+                    pos = end;
+                    found.push((start, end, caps));
+                }
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// One step of builtins.split: the text before a match and the match's groups.
+pub type SplitPart = (String, Vec<Option<String>>);
+
+/// Compiles `pattern` and splits `text` at every match, returning the
+/// (text before, groups) pair for each match and the text after the last
+/// one. Runs on the large-stack worker thread, like `run_match`.
+pub fn run_split(pattern: &str, text: &str) -> Result<(Vec<SplitPart>, String), String> {
+    let re = Regex::new(pattern).map_err(|e| format!("invalid regular expression '{}': {}", pattern, e))?;
+    let chars: Vec<char> = text.chars().collect();
+    let worker = std::thread::Builder::new()
+        .stack_size(MATCH_STACK_BYTES)
+        .spawn(move || {
+            let slice = |s: usize, e: usize| -> String { chars[s..e].iter().collect() };
+            let matches = re.find_all(&chars)?;
+            let mut last_end = 0;
+            let mut parts = Vec::new();
+            for (start, end, caps) in matches {
+                let groups = caps.into_iter().map(|c| c.map(|(s, e)| slice(s, e))).collect();
+                parts.push((slice(last_end, start), groups));
+                last_end = end;
+            }
+            Ok((parts, slice(last_end, chars.len())))
+        })
+        .map_err(|e| format!("cannot start regex worker: {}", e))?;
+    worker.join().map_err(|_| "regex worker panicked".to_string())?
+}
+
 fn m(node: &Node, text: &[char], pos: usize, caps: &mut Captures, k: Cont) -> bool {
     let depth = DEPTH.with(|d| d.get());
     if depth >= MAX_DEPTH || TOO_DEEP.with(|t| t.get()) {
