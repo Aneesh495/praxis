@@ -1130,3 +1130,23 @@ fn test_eval_zip_attrs_with() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+// builtins.substring counts bytes, like stringLength and Nix itself.
+// Expected values are from nix-instantiate --eval --strict (Nix 2.26.3).
+#[test]
+fn test_eval_substring_counts_bytes() {
+    let cases = [
+        (r#"builtins.substring 1 2 "héllo""#, r#""é""#),
+        (r#"builtins.substring 3 2 "héllo""#, r#""ll""#),
+        (r#"builtins.substring 0 3 "日本""#, r#""日""#),
+        (r#"builtins.substring 3 (-1) "日本""#, r#""本""#),
+        (r#"builtins.stringLength (builtins.substring 1 2 "héllo")"#, "2"),
+        (r#"let s = "naïve"; in builtins.substring 0 (builtins.stringLength s) s"#, r#""naïve""#),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+}
