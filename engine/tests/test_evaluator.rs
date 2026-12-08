@@ -1035,3 +1035,28 @@ fn test_eval_split() {
     let long = r#"builtins.length (builtins.split "," (builtins.concatStringsSep "," (builtins.genList (i: "ab") 20000)))"#;
     assert_eq!(eval_nix_source(long).ok().map(|v| v.to_string_repr()).as_deref(), Some("39999"));
 }
+
+// builtins.substring bounds, checked against nix-instantiate: a negative
+// length means "to the end", and a negative start is an error.
+#[test]
+fn test_eval_substring_bounds() {
+    let cases = [
+        (r#"builtins.substring 1 (-1) "abc""#, r#""bc""#),
+        (r#"builtins.substring 0 (-5) "abc""#, r#""abc""#),
+        (r#"builtins.substring 2 (-9223372036854775807) "abcd""#, r#""cd""#),
+        (r#"builtins.substring 1 (-1) """#, r#""""#),
+        (r#"builtins.substring 1 0 "abc""#, r#""""#),
+        (r#"builtins.substring 5 2 "abc""#, r#""""#),
+        (r#"builtins.substring 1 2 "abcd""#, r#""bc""#),
+        (r#"builtins.substring 0 9223372036854775807 "abc""#, r#""abc""#),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in [r#"builtins.substring (-1) 2 "abc""#, r#"builtins.substring (-1) 0 "abc""#] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}
