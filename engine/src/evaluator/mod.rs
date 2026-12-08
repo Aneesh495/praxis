@@ -4,6 +4,7 @@
 pub mod arith;
 pub mod builtins;
 pub mod eval;
+pub mod json;
 pub mod regex;
 pub mod scope;
 pub mod value;
