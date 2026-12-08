@@ -214,46 +214,66 @@ impl<'a> Lexer<'a> {
             None => return Ok(Token::Eof),
         };
 
-        // Multiline string literals (''...'')
+        // Indented string literals (''...'')
         if ch == '\'' && self.peek_next() == Some('\'') {
             self.advance(); // consume first '
             self.advance(); // consume second '
-            let mut parts = Vec::new();
-            let mut s = String::new();
+            // As in Nix, the rest of the opening line is dropped when it
+            // holds nothing but spaces.
+            let mut look = self.pos;
+            while self.chars.get(look) == Some(&' ') {
+                look += 1;
+            }
+            if self.chars.get(look) == Some(&'\n') {
+                self.pos = look + 1;
+            }
+            let mut pieces: Vec<IndPiece> = Vec::new();
+            let mut chunk = String::new();
             while let Some(c) = self.advance() {
                 if c == '\'' && self.peek() == Some('\'') {
                     self.advance(); // consume second '
-                    match self.peek() {
+                    let escaped = match self.peek() {
                         // ''' is an escaped ''
                         Some('\'') => {
                             self.advance();
-                            s.push_str("''");
+                            "''".to_string()
                         }
                         // ''$ is an escaped $
                         Some('$') => {
                             self.advance();
-                            s.push('$');
+                            "$".to_string()
                         }
                         // ''\x escapes x: ''\n, ''\r and ''\t are control
                         // characters and any other character stands for itself.
                         Some('\\') => {
                             self.advance();
                             match self.advance() {
-                                Some('n') => s.push('\n'),
-                                Some('r') => s.push('\r'),
-                                Some('t') => s.push('\t'),
-                                Some(other) => s.push(other),
+                                Some('n') => "\n".to_string(),
+                                Some('r') => "\r".to_string(),
+                                Some('t') => "\t".to_string(),
+                                Some(other) => other.to_string(),
                                 None => break,
                             }
                         }
-                        _ => return Ok(Self::string_token(parts, s)),
-                    }
+                        _ => {
+                            flush_chunk(&mut pieces, &mut chunk);
+                            return Ok(indented_string_token(pieces));
+                        }
+                    };
+                    flush_chunk(&mut pieces, &mut chunk);
+                    pieces.push(IndPiece::Text(escaped, false));
                 } else if c == '$' && self.peek() == Some('{') {
                     self.advance(); // consume '{'
-                    parts.push(StrPart::Lit(std::mem::take(&mut s)));
-                    parts.push(StrPart::Interp(self.read_interpolation()?));
+                    flush_chunk(&mut pieces, &mut chunk);
+                    pieces.push(IndPiece::Interp(self.read_interpolation()?));
+                } else if (c == '$' && matches!(self.peek(), Some('\'') | None))
+                    || (c == '\'' && self.peek() == Some('$'))
+                {
+                    // Nix lexes these as separate one-character tokens.
+                    flush_chunk(&mut pieces, &mut chunk);
+                    pieces.push(IndPiece::Text(c.to_string(), false));
                 } else {
-                    s.push(c);
+                    chunk.push(c);
                 }
             }
             return Err("Unterminated multiline string literal".to_string());
@@ -537,4 +557,111 @@ pub fn normalize_path(path: &std::path::Path) -> String {
         }
     }
     out.to_string_lossy().into_owned()
+}
+
+/// One lexed piece of an indented string, before indentation is stripped.
+/// Text(s, true) is ordinary source text; Text(s, false) is an escape or a
+/// lone dollar or quote, which Nix does not count as indentation.
+enum IndPiece {
+    Text(String, bool),
+    Interp(String),
+}
+
+fn flush_chunk(pieces: &mut Vec<IndPiece>, chunk: &mut String) {
+    if !chunk.is_empty() {
+        pieces.push(IndPiece::Text(std::mem::take(chunk), true));
+    }
+}
+
+/// Strips the common leading indentation from an indented string, following
+/// Nix's stripIndentation: lines holding only spaces don't count towards the
+/// minimum, escapes and interpolations end a line's leading whitespace, and
+/// a final line made only of spaces is removed.
+fn indented_string_token(pieces: Vec<IndPiece>) -> Token {
+    let mut at_start = true;
+    let mut min_indent = usize::MAX;
+    let mut cur_indent = 0usize;
+    for piece in &pieces {
+        match piece {
+            IndPiece::Text(text, true) => {
+                for c in text.chars() {
+                    if at_start {
+                        if c == ' ' {
+                            cur_indent += 1;
+                        } else if c == '\n' {
+                            cur_indent = 0;
+                        } else {
+                            at_start = false;
+                            min_indent = min_indent.min(cur_indent);
+                        }
+                    } else if c == '\n' {
+                        at_start = true;
+                        cur_indent = 0;
+                    }
+                }
+            }
+            _ => {
+                if at_start {
+                    at_start = false;
+                    min_indent = min_indent.min(cur_indent);
+                }
+            }
+        }
+    }
+
+    let mut parts: Vec<StrPart> = Vec::new();
+    let mut at_start = true;
+    let mut dropped = 0usize;
+    let count = pieces.len();
+    for (index, piece) in pieces.into_iter().enumerate() {
+        match piece {
+            IndPiece::Interp(src) => {
+                at_start = false;
+                dropped = 0;
+                parts.push(StrPart::Interp(src));
+            }
+            IndPiece::Text(text, _) => {
+                let mut out = String::new();
+                for c in text.chars() {
+                    if at_start {
+                        if c == ' ' {
+                            if dropped >= min_indent {
+                                out.push(c);
+                            }
+                            dropped += 1;
+                        } else if c == '\n' {
+                            dropped = 0;
+                            out.push(c);
+                        } else {
+                            at_start = false;
+                            dropped = 0;
+                            out.push(c);
+                        }
+                    } else {
+                        out.push(c);
+                        if c == '\n' {
+                            at_start = true;
+                        }
+                    }
+                }
+                if index + 1 == count {
+                    if let Some(p) = out.rfind('\n') {
+                        if out[p + 1..].chars().all(|c| c == ' ') {
+                            out.truncate(p + 1);
+                        }
+                    }
+                }
+                match parts.last_mut() {
+                    Some(StrPart::Lit(prev)) => prev.push_str(&out),
+                    _ => parts.push(StrPart::Lit(out)),
+                }
+            }
+        }
+    }
+    parts.retain(|p| !matches!(p, StrPart::Lit(t) if t.is_empty()));
+    match parts.as_slice() {
+        [] => Token::Str(String::new()),
+        [StrPart::Lit(only)] => Token::Str(only.clone()),
+        _ => Token::InterpStr(parts),
+    }
 }
