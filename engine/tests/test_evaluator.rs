@@ -1304,3 +1304,29 @@ fn test_eval_double_dollar_is_text() {
         }
     }
 }
+
+// builtins.ceil / builtins.floor return integers, converting an integer
+// argument to a float first. Expected values are from
+// nix-instantiate --eval --strict (Nix 2.26.3).
+#[test]
+fn test_eval_ceil_floor() {
+    let cases = [
+        ("builtins.ceil 1.5", "2"),
+        ("builtins.ceil (-1.5)", "-1"),
+        ("builtins.floor 1.5", "1"),
+        ("builtins.floor (-1.5)", "-2"),
+        ("builtins.ceil 3", "3"),
+        ("builtins.ceil (-0.5)", "0"),
+        ("builtins.typeOf (builtins.floor 2.5)", r#""int""#),
+        ("builtins.ceil 9007199254740993", "9007199254740992"),
+        ("map builtins.floor [ 1.1 2.9 ]", "[ 1 2 ]"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    assert!(eval_nix_source("builtins.ceil \"1\"").is_err());
+    assert!(eval_nix_source("builtins.ceil (1.0e308 * 10)").is_err());
+}
