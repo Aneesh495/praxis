@@ -353,11 +353,9 @@ impl<'a> Lexer<'a> {
                             't' => s.push('\t'),
                             '\\' => s.push('\\'),
                             '"' => s.push('"'),
-                            '$' => s.push('$'),
-                            other => {
-                                s.push('\\');
-                                s.push(other);
-                            }
+                            // Any other escaped character stands for itself,
+                            // as in Nix: "\q" is "q" and "\{" is "{".
+                            other => s.push(other),
                         }
                     }
                 } else {
