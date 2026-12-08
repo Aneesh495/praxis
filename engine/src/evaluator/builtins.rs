@@ -36,6 +36,7 @@ pub fn builtin_arity(name: &str) -> usize {
         "match" | "split" => 2,
         "partition" | "groupBy" => 2,
         "getAttr" | "catAttrs" | "intersectAttrs" => 2,
+        "compareVersions" => 2,
         "add" | "sub" | "mul" | "div" | "lessThan" | "bitAnd" | "bitOr" | "bitXor" => 2,
         "mapAttrs" | "removeAttrs" | "zipAttrsWith" => 2,
         _ => 1,
@@ -133,6 +134,52 @@ fn coerce_to_string(val: &Value, force: Force) -> Result<String, String> {
         }
         other => Err(format!("cannot coerce {} to a string", other.type_of())),
     }
+}
+
+/// Next component of a version string, as Nix splits it: separators ('.'
+/// and '-') are skipped, then either a run of digits or a run of other
+/// characters is taken. Empty at the end of the string.
+fn next_version_component<'s>(rest: &mut &'s str) -> &'s str {
+    *rest = rest.trim_start_matches(|c| c == '.' || c == '-');
+    let digits = rest.as_bytes().first().map_or(false, |b| b.is_ascii_digit());
+    let end = rest
+        .find(|c: char| if digits { !c.is_ascii_digit() } else { c.is_ascii_digit() || c == '.' || c == '-' })
+        .unwrap_or(rest.len());
+    let (component, tail) = rest.split_at(end);
+    *rest = tail;
+    component
+}
+
+/// Nix's ordering of two version components: numbers compare numerically,
+/// "pre" sorts before everything else, a missing component before a
+/// number, and a number after any other word (so 2.3a < 2.3.1).
+fn version_component_lt(c1: &str, c2: &str) -> bool {
+    // Nix parses components as a C int, so huge numbers count as words.
+    let n1 = c1.parse::<i32>().ok();
+    let n2 = c2.parse::<i32>().ok();
+    match (n1, n2) {
+        (Some(a), Some(b)) => a < b,
+        _ if c1.is_empty() && n2.is_some() => true,
+        _ if c1 == "pre" && c2 != "pre" => true,
+        _ if c2 == "pre" => false,
+        (_, Some(_)) => true,
+        (Some(_), _) => false,
+        _ => c1 < c2,
+    }
+}
+
+fn compare_versions(v1: &str, v2: &str) -> i64 {
+    let (mut p1, mut p2) = (v1, v2);
+    while !p1.is_empty() || !p2.is_empty() {
+        let c1 = next_version_component(&mut p1);
+        let c2 = next_version_component(&mut p2);
+        if version_component_lt(c1, c2) {
+            return -1;
+        } else if version_component_lt(c2, c1) {
+            return 1;
+        }
+    }
+    0
 }
 
 pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> Result<Value, String> {
@@ -597,6 +644,39 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
         "isList" => Ok(Value::Bool(matches!(args.first(), Some(Value::List(_))))),
         "isString" => Ok(Value::Bool(matches!(args.first(), Some(Value::Str(_))))),
         "isFloat" => Ok(Value::Bool(matches!(args.first(), Some(Value::Float(_))))),
+        "compareVersions" => {
+            let v1 = string_arg(name, &args[0])?;
+            let v2 = string_arg(name, &args[1])?;
+            Ok(Value::Int(compare_versions(v1, v2)))
+        }
+        "splitVersion" => {
+            let mut rest = string_arg(name, &args[0])?.as_str();
+            let mut out = Vec::new();
+            loop {
+                let component = next_version_component(&mut rest);
+                if component.is_empty() {
+                    break;
+                }
+                out.push(Value::Str(component.to_string()));
+            }
+            Ok(Value::List(out))
+        }
+        "parseDrvName" => {
+            // The name ends at the first '-' that is not followed by a
+            // letter; everything after it is the version.
+            let s = string_arg(name, &args[0])?;
+            let bytes = s.as_bytes();
+            let split = (0..bytes.len())
+                .find(|&i| bytes[i] == b'-' && i + 1 < bytes.len() && !bytes[i + 1].is_ascii_alphabetic());
+            let (drv_name, version) = match split {
+                Some(i) => (&s[..i], &s[i + 1..]),
+                None => (s.as_str(), ""),
+            };
+            let mut out = BTreeMap::new();
+            out.insert("name".to_string(), Value::Str(drv_name.to_string()));
+            out.insert("version".to_string(), Value::Str(version.to_string()));
+            Ok(Value::Attrs(out))
+        }
         "ceil" | "floor" => {
             // Like Nix, an integer argument is converted to a float first and
             // the result is an integer.
@@ -792,7 +872,8 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "any", "concatMap", "elem", "concatLists", "sort",
         "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
         "isNull", "throw", "abort", "baseNameOf", "dirOf",
-        "seq", "deepSeq", "tryEval", "match", "isFloat", "ceil", "floor",
+        "seq", "deepSeq", "tryEval", "match", "isFloat",
+        "compareVersions", "splitVersion", "parseDrvName", "ceil", "floor",
         "split", "fromJSON", "zipAttrsWith",
         "partition", "groupBy",
         "getAttr", "catAttrs", "intersectAttrs", "functionArgs",
