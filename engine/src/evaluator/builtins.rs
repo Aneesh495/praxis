@@ -547,18 +547,21 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
                     if *start < 0 {
                         return Err("negative start position in 'substring'".to_string());
                     }
+                    // Nix strings are byte strings: offsets and lengths count
+                    // bytes, matching builtins.stringLength. A slice that cuts
+                    // through a multi-byte UTF-8 sequence keeps the valid parts
+                    // and replaces the cut bytes with U+FFFD.
                     let st = *start as usize;
-                    let chars: Vec<char> = s.chars().collect();
-                    if st >= chars.len() || *len == 0 {
+                    let bytes = s.as_bytes();
+                    if st >= bytes.len() || *len == 0 {
                         Ok(Value::Str("".to_string()))
                     } else {
                         let end = if *len < 0 {
-                            chars.len()
+                            bytes.len()
                         } else {
-                            st.saturating_add(*len as usize).min(chars.len())
+                            st.saturating_add(*len as usize).min(bytes.len())
                         };
-                        let sub: String = chars[st..end].iter().collect();
-                        Ok(Value::Str(sub))
+                        Ok(Value::Str(String::from_utf8_lossy(&bytes[st..end]).into_owned()))
                     }
                 } else {
                     Err("builtins.substring: invalid arguments".to_string())
