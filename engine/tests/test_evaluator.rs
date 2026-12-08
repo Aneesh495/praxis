@@ -1278,3 +1278,29 @@ fn test_eval_interpolation_nested_strings() {
         }
     }
 }
+
+// $$ is plain text in both string forms and never starts an interpolation,
+// so "$${x}" is the literal text $${x}. Expected values are from
+// nix-instantiate --eval --strict (Nix 2.26.3).
+#[test]
+fn test_eval_double_dollar_is_text() {
+    let cases = [
+        ("\"DD{x}\"", r#""D\D{x}""#),
+        ("''DD{x}''", r#""D\D{x}""#),
+        ("\"a\" + \"DD\"", r#""aDD""#),
+        ("let x = \"v\"; in \"D{x}DD{x}\"", r#""vD\D{x}""#),
+        ("let x = \"v\"; in \"DDDD{x}\"", r#""DDD\D{x}""#),
+        ("let x = \"v\"; in ''DDDD{x}''", r#""DDD\D{x}""#),
+        ("\"DDDDD{\"y\"}\"", r#""DDDDy""#),
+        ("builtins.stringLength \"DD{x}\"", "5"),
+        ("\"D{ \"DD{x}\" }\"", r#""D\D{x}""#),
+    ];
+    for (src, expected) in cases {
+        let src = src.replace('D', "$");
+        let expected = expected.replace('D', "$");
+        match eval_nix_source(&src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+}
