@@ -972,3 +972,35 @@ fn test_eval_partition_group_by() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+// Lists are ordered lexicographically by <, <=, >, >= and builtins.lessThan,
+// as in Nix 2.26. Expected values are from nix-instantiate --eval --strict.
+#[test]
+fn test_eval_list_ordering() {
+    let cases = [
+        ("[ 1 2 ] < [ 1 3 ]", "true"),
+        ("[ 1 3 ] < [ 1 2 ]", "false"),
+        ("[ 1 ] < [ 1 2 ]", "true"),
+        ("[ ] < [ ]", "false"),
+        ("[ [ 1 ] ] < [ [ 2 ] ]", "true"),
+        ("[ 1 2.5 ] < [ 1 3 ]", "true"),
+        ("[ 1 (x: x) ] < [ 2 (x: x) ]", "true"),
+        (r#"[ 1 (throw "lazy") ] < [ 2 (throw "lazy") ]"#, "true"),
+        ("[ 1 2 ] <= [ 1 2 ]", "true"),
+        ("[ 1 2 ] > [ 1 ]", "true"),
+        ("[ 2 ] >= [ 1 5 ]", "true"),
+        ("builtins.lessThan [ 1 ] [ 2 ]", "true"),
+        ("builtins.sort builtins.lessThan [ [ 2 1 ] [ 1 5 ] [ 1 ] ]", "[ [ 1 ] [ 1 5 ] [ 2 1 ] ]"),
+        ("2 <= 2", "true"),
+        ("1.5 >= 2", "false"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in ["[ (x: x) ] < [ (x: x) ]", r#"[ 1 ] < [ "a" ]"#, "null < null", "{ } < { }", r#"1 < "a""#] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+}

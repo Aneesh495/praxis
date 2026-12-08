@@ -2,7 +2,7 @@
 // Evaluator: Lazy Nix Evaluator with Call-By-Need Semantics and Cycle Detection
 
 use std::collections::BTreeMap;
-use super::arith::{self, as_float_pair};
+use super::arith;
 use super::builtins::{self, call_builtin, make_builtins_set};
 use super::scope::Scope;
 use super::value::{ThunkState, Value};
@@ -366,42 +366,12 @@ impl Evaluator {
                     },
                     BinaryOp::Equal => Ok(Value::Bool(self.values_equal(&l_val, &r_val)?)),
                     BinaryOp::NotEqual => Ok(Value::Bool(!self.values_equal(&l_val, &r_val)?)),
-                    BinaryOp::Less => match (l_val, r_val) {
-                        (Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a < b)),
-                        (Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a < b)),
-                        (a, b) if as_float_pair(&a, &b).is_some() => {
-                            let (x, y) = as_float_pair(&a, &b).unwrap();
-                            Ok(Value::Bool(x < y))
-                        }
-                        _ => Err("Incomparable types for '<'".to_string()),
-                    },
-                    BinaryOp::LessEqual => match (l_val, r_val) {
-                        (Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a <= b)),
-                        (Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a <= b)),
-                        (a, b) if as_float_pair(&a, &b).is_some() => {
-                            let (x, y) = as_float_pair(&a, &b).unwrap();
-                            Ok(Value::Bool(x <= y))
-                        }
-                        _ => Err("Incomparable types for '<='".to_string()),
-                    },
-                    BinaryOp::Greater => match (l_val, r_val) {
-                        (Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a > b)),
-                        (Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a > b)),
-                        (a, b) if as_float_pair(&a, &b).is_some() => {
-                            let (x, y) = as_float_pair(&a, &b).unwrap();
-                            Ok(Value::Bool(x > y))
-                        }
-                        _ => Err("Incomparable types for '>'".to_string()),
-                    },
-                    BinaryOp::GreaterEqual => match (l_val, r_val) {
-                        (Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a >= b)),
-                        (Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a >= b)),
-                        (a, b) if as_float_pair(&a, &b).is_some() => {
-                            let (x, y) = as_float_pair(&a, &b).unwrap();
-                            Ok(Value::Bool(x >= y))
-                        }
-                        _ => Err("Incomparable types for '>='".to_string()),
-                    },
+                    // Nix derives all four from one ordering: a > b is b < a,
+                    // a <= b is !(b < a) and a >= b is !(a < b).
+                    BinaryOp::Less => self.less_than(&l_val, &r_val, "<"),
+                    BinaryOp::Greater => self.less_than(&r_val, &l_val, ">"),
+                    BinaryOp::LessEqual => self.less_than(&r_val, &l_val, "<=").map(negate),
+                    BinaryOp::GreaterEqual => self.less_than(&l_val, &r_val, ">=").map(negate),
                     BinaryOp::And => match (l_val, r_val) {
                         (Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(a && b)),
                         _ => Err("Operands of '&&' must be booleans".to_string()),
@@ -527,6 +497,19 @@ impl Evaluator {
 
     fn values_equal(&self, a: &Value, b: &Value) -> Result<bool, String> {
         builtins::values_equal(a, b, &|v: &Value| self.force(v))
+    }
+
+    fn less_than(&self, a: &Value, b: &Value, op: &str) -> Result<Value, String> {
+        arith::less_than(a, b, &|v: &Value| self.force(v))
+            .map(Value::Bool)
+            .map_err(|e| format!("Incomparable types for '{}': {}", op, e))
+    }
+}
+
+fn negate(v: Value) -> Value {
+    match v {
+        Value::Bool(b) => Value::Bool(!b),
+        other => other,
     }
 }
 

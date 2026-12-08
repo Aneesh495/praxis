@@ -2,7 +2,7 @@
 // Evaluator: Nix Standard Library Builtins (builtins.*)
 
 use std::collections::BTreeMap;
-use super::arith::{self, as_float_pair};
+use super::arith;
 use super::regex::run_match;
 use super::value::Value;
 use crate::nix_ast::ast::Pattern;
@@ -594,14 +594,9 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
         "sub" => arith::sub(&args[0], &args[1]).map_err(|e| format!("builtins.sub: {}", e)),
         "mul" => arith::mul(&args[0], &args[1]).map_err(|e| format!("builtins.mul: {}", e)),
         "div" => arith::div(&args[0], &args[1]).map_err(|e| format!("builtins.div: {}", e)),
-        "lessThan" => match (&args[0], &args[1]) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Bool(a < b)),
-            (Value::Str(a), Value::Str(b)) => Ok(Value::Bool(a < b)),
-            (a, b) => match as_float_pair(a, b) {
-                Some((x, y)) => Ok(Value::Bool(x < y)),
-                None => Err(format!("builtins.lessThan: cannot compare {} with {}", a.type_of(), b.type_of())),
-            },
-        },
+        "lessThan" => arith::less_than(&args[0], &args[1], force)
+            .map(Value::Bool)
+            .map_err(|e| format!("builtins.lessThan: {}", e)),
         "bitAnd" | "bitOr" | "bitXor" => match (&args[0], &args[1]) {
             (Value::Int(a), Value::Int(b)) => Ok(Value::Int(match name {
                 "bitAnd" => a & b,

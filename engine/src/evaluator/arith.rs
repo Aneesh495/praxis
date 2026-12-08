@@ -1,6 +1,7 @@
 // Praxis Execution Engine
 // Evaluator: Number Arithmetic Shared by the Operators and Builtins
 
+use super::builtins::{values_equal, Force};
 use super::value::Value;
 
 /// Both operands as floats when at least one is a float and the other is a
@@ -67,6 +68,29 @@ pub fn div(a: &Value, b: &Value) -> Result<Value, String> {
             Some((_, y)) if y == 0.0 => Err("Division by zero".to_string()),
             Some((x, y)) => Ok(Value::Float(x / y)),
             None => Err("Invalid operand types for '/'".to_string()),
+        },
+    }
+}
+
+/// Nix's ordering, behind `<`, `<=`, `>`, `>=` and builtins.lessThan:
+/// numbers (with int/float promotion), strings, and lists compared
+/// lexicographically (the first unequal element decides; a proper prefix
+/// is smaller). Anything else cannot be compared.
+pub fn less_than(a: &Value, b: &Value, force: Force) -> Result<bool, String> {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => Ok(x < y),
+        (Value::Str(x), Value::Str(y)) => Ok(x < y),
+        (Value::List(xs), Value::List(ys)) => {
+            for (x, y) in xs.iter().zip(ys.iter()) {
+                if !values_equal(x, y, force)? {
+                    return less_than(&force(x)?, &force(y)?, force);
+                }
+            }
+            Ok(xs.len() < ys.len())
+        }
+        _ => match as_float_pair(a, b) {
+            Some((x, y)) => Ok(x < y),
+            None => Err(format!("cannot compare {} with {}", a.type_of(), b.type_of())),
         },
     }
 }
