@@ -1330,3 +1330,33 @@ fn test_eval_ceil_floor() {
     assert!(eval_nix_source("builtins.ceil \"1\"").is_err());
     assert!(eval_nix_source("builtins.ceil (1.0e308 * 10)").is_err());
 }
+
+// Version builtins follow Nix's component rules: numbers compare
+// numerically, "pre" sorts first, and 2.3a < 2.3.1. Expected values are
+// from nix-instantiate --eval --strict (Nix 2.26.3).
+#[test]
+fn test_eval_version_builtins() {
+    let cases = [
+        (r#"builtins.compareVersions "1.0" "2.3""#, "-1"),
+        (r#"builtins.compareVersions "2.3a" "2.3.1""#, "-1"),
+        (r#"builtins.compareVersions "2.3pre1" "2.3""#, "-1"),
+        (r#"builtins.compareVersions "1.2.10" "1.2.3""#, "1"),
+        (r#"builtins.compareVersions "1.0.0" "1-0-0""#, "0"),
+        (r#"builtins.compareVersions "99999999999" "1""#, "-1"),
+        (r#"builtins.splitVersion "1.2.3pre4""#, r#"[ "1" "2" "3" "pre" "4" ]"#),
+        (r#"builtins.splitVersion "--1..2--""#, r#"[ "1" "2" ]"#),
+        (r#"builtins.parseDrvName "nix-0.12pre12876""#, r#"{ name = "nix"; version = "0.12pre12876"; }"#),
+        (r#"builtins.parseDrvName "firefox-esr-115.0""#, r#"{ name = "firefox-esr"; version = "115.0"; }"#),
+        (r#"builtins.parseDrvName "foo-bar""#, r#"{ name = "foo-bar"; version = ""; }"#),
+        (
+            r#"builtins.sort (a: b: builtins.compareVersions a b < 0) [ "1.10" "1.9" "1.9pre" "1.9.1" "2" ]"#,
+            r#"[ "1.9pre" "1.9" "1.9.1" "1.10" "2" ]"#,
+        ),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+}
