@@ -597,6 +597,22 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
         "isList" => Ok(Value::Bool(matches!(args.first(), Some(Value::List(_))))),
         "isString" => Ok(Value::Bool(matches!(args.first(), Some(Value::Str(_))))),
         "isFloat" => Ok(Value::Bool(matches!(args.first(), Some(Value::Float(_))))),
+        "ceil" | "floor" => {
+            // Like Nix, an integer argument is converted to a float first and
+            // the result is an integer.
+            let x = match &args[0] {
+                Value::Int(n) => *n as f64,
+                Value::Float(f) => *f,
+                other => return Err(format!("builtins.{}: expected a float but found {}", name, other.type_of())),
+            };
+            let r = if name == "ceil" { x.ceil() } else { x.floor() };
+            // NaN, infinities and values beyond the 64-bit range are an error
+            // rather than a silently clamped integer.
+            if !(r >= -9223372036854775808.0 && r < 9223372036854775808.0) {
+                return Err(format!("builtins.{}: {} does not fit in a 64-bit integer", name, x));
+            }
+            Ok(Value::Int(r as i64))
+        }
         "isInt" => Ok(Value::Bool(matches!(args.first(), Some(Value::Int(_))))),
         "isBool" => Ok(Value::Bool(matches!(args.first(), Some(Value::Bool(_))))),
         "isFunction" => Ok(Value::Bool(matches!(args.first(), Some(Value::Lambda { .. }) | Some(Value::Builtin { .. })))),
@@ -776,7 +792,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "any", "concatMap", "elem", "concatLists", "sort",
         "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
         "isNull", "throw", "abort", "baseNameOf", "dirOf",
-        "seq", "deepSeq", "tryEval", "match", "isFloat",
+        "seq", "deepSeq", "tryEval", "match", "isFloat", "ceil", "floor",
         "split", "fromJSON", "zipAttrsWith",
         "partition", "groupBy",
         "getAttr", "catAttrs", "intersectAttrs", "functionArgs",
