@@ -1004,3 +1004,34 @@ fn test_eval_list_ordering() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+// builtins.split. Expected values are from nix-instantiate --eval --strict,
+// including its leftmost-longest matching and empty-match stepping.
+#[test]
+fn test_eval_split() {
+    let cases = [
+        (r#"builtins.split "(a)b" "abc""#, r#"[ "" [ "a" ] "c" ]"#),
+        (r#"builtins.split "(a)|(c)" "abc""#, r#"[ "" [ "a" null ] "b" [ null "c" ] "" ]"#),
+        (r#"builtins.split "," "a,b,,c""#, r#"[ "a" [ ] "b" [ ] "" [ ] "c" ]"#),
+        (r#"builtins.split "x" """#, r#"[ "" ]"#),
+        (r#"builtins.split "a*" "bab""#, r#"[ "" [ ] "b" [ ] "" [ ] "b" [ ] "" ]"#),
+        (r#"builtins.split "" "ab""#, r#"[ "" [ ] "a" [ ] "b" [ ] "" ]"#),
+        (r#"builtins.split "a|ab" "xabx""#, r#"[ "x" [ ] "x" ]"#),
+        (r#"builtins.split "^a" "aaa""#, r#"[ "" [ ] "aa" ]"#),
+        (r#"builtins.split "(x)?y" "yxy""#, r#"[ "" [ null ] "" [ "x" ] "" ]"#),
+        (r#"builtins.split "(b)*" "abbc""#, r#"[ "" [ null ] "a" [ "b" ] "" [ null ] "c" [ null ] "" ]"#),
+        (r#"builtins.filter builtins.isString (builtins.split "\\." "1.2.3")"#, r#"[ "1" "2" "3" ]"#),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    for bad in [r#"builtins.split "(" "a""#, r#"builtins.split 1 "a""#] {
+        assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
+    }
+    // A long input splits without hitting the backtracking limit.
+    let long = r#"builtins.length (builtins.split "," (builtins.concatStringsSep "," (builtins.genList (i: "ab") 20000)))"#;
+    assert_eq!(eval_nix_source(long).ok().map(|v| v.to_string_repr()).as_deref(), Some("39999"));
+}
