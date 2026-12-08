@@ -1060,3 +1060,45 @@ fn test_eval_substring_bounds() {
         assert!(eval_nix_source(bad).is_err(), "{} should fail", bad);
     }
 }
+
+// builtins.fromJSON. Expected values are from nix-instantiate --eval --strict.
+#[test]
+fn test_eval_from_json() {
+    let cases = [
+        (r#"builtins.fromJSON "{\"a\": [1, 2.5, true, null, \"x\"]}""#, r#"{ a = [ 1 2.5 true null "x" ]; }"#),
+        (r#"builtins.fromJSON " [ 1 , 2 ] ""#, "[ 1 2 ]"),
+        (r#"builtins.fromJSON "{\"b\":1,\"a\":{\"c\":[]}}""#, "{ a = { c = [ ]; }; b = 1; }"),
+        (r#"builtins.fromJSON "{\"a\":1,\"a\":2}""#, "{ a = 2; }"),
+        (r#"builtins.fromJSON "{}""#, "{ }"),
+        (r#"builtins.fromJSON "null""#, "null"),
+        (r#"builtins.fromJSON "1e3""#, "1000"),
+        (r#"builtins.typeOf (builtins.fromJSON "1e3")"#, r#""float""#),
+        (r#"builtins.fromJSON "1.5E-2""#, "0.015"),
+        (r#"builtins.fromJSON "-0""#, "0"),
+        (r#"builtins.fromJSON "9223372036854775807""#, "9223372036854775807"),
+        (r#"builtins.fromJSON "18446744073709551616""#, "1.84467e+19"),
+        (r#"builtins.fromJSON "-9223372036854775809""#, "-9.22337e+18"),
+        (r#"builtins.fromJSON "\"\\u00e9\\n\\/\"""#, "\"\u{e9}\\n/\""),
+        (r#"builtins.fromJSON "\"\\ud83d\\ude00x\"""#, "\"\u{1F600}x\""),
+        (r#"builtins.fromJSON "{\"a b\":2}""#, r#"{ "a b" = 2; }"#),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    let bad = [
+        "01", "1.", ".5", "+1", "-", "2.5e", "[1,]", "{\"a\" 1}", "nul", "true false", "",
+        "\"\\x\"", "\"\\ud800\"", "\"\\u00\"", "\"\\u0000\"", "1e400", "9223372036854775808",
+    ];
+    for doc in bad {
+        let src = format!("builtins.fromJSON {:?}", doc);
+        assert!(eval_nix_source(&src).is_err(), "{} should fail", src);
+    }
+    // A raw control character inside a JSON string is rejected too.
+    assert!(eval_nix_source("builtins.fromJSON \"\\\"a\tb\\\"\"").is_err());
+    // Deep nesting parses without overflowing the stack.
+    let deep = format!("builtins.length (builtins.fromJSON \"{}{}\")", "[".repeat(1000), "]".repeat(1000));
+    assert_eq!(eval_nix_source(&deep).map(|v| v.to_string_repr()), Ok("1".to_string()));
+}
