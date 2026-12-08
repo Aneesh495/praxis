@@ -332,6 +332,11 @@ impl<'a> Lexer<'a> {
                     };
                     flush_chunk(&mut pieces, &mut chunk);
                     pieces.push(IndPiece::Text(escaped, false));
+                } else if c == '$' && self.peek() == Some('$') {
+                    // As in "..." strings, $$ is text and never starts an
+                    // interpolation.
+                    self.advance();
+                    chunk.push_str("$$");
                 } else if c == '$' && self.peek() == Some('{') {
                     self.advance(); // consume '{'
                     flush_chunk(&mut pieces, &mut chunk);
@@ -447,6 +452,11 @@ impl<'a> Lexer<'a> {
             while let Some(c) = self.advance() {
                 if c == '"' {
                     return Ok(Self::string_token(parts, s));
+                } else if c == '$' && self.peek() == Some('$') {
+                    // Nix lexes $ and the character after it as one piece of
+                    // text, so "$${x}" is the literal text $${x}.
+                    self.advance();
+                    s.push_str("$$");
                 } else if c == '$' && self.peek() == Some('{') {
                     self.advance(); // consume '{'
                     parts.push(StrPart::Lit(std::mem::take(&mut s)));
