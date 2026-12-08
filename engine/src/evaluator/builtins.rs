@@ -37,7 +37,7 @@ pub fn builtin_arity(name: &str) -> usize {
         "partition" | "groupBy" => 2,
         "getAttr" | "catAttrs" | "intersectAttrs" => 2,
         "add" | "sub" | "mul" | "div" | "lessThan" | "bitAnd" | "bitOr" | "bitXor" => 2,
-        "mapAttrs" | "removeAttrs" => 2,
+        "mapAttrs" | "removeAttrs" | "zipAttrsWith" => 2,
         _ => 1,
     }
 }
@@ -430,6 +430,24 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
             }
             Ok(Value::Attrs(out))
         }
+        "zipAttrsWith" => {
+            // Collect each name's values across the sets, in list order,
+            // then call f name values once per name, as Nix does.
+            let sets = list_arg(name, &args[1])?;
+            let mut grouped: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+            for set in sets {
+                let set = force(set)?;
+                for (key, value) in attrs_arg(name, &set)? {
+                    grouped.entry(key.clone()).or_default().push(value.clone());
+                }
+            }
+            let mut out = BTreeMap::new();
+            for (key, values) in grouped {
+                let partial = apply(&args[0], Value::Str(key.clone()))?;
+                out.insert(key, apply(&partial, Value::List(values))?);
+            }
+            Ok(Value::Attrs(out))
+        }
         "removeAttrs" => {
             let mut attrs = attrs_arg(name, &args[0])?.clone();
             for key in list_arg(name, &args[1])? {
@@ -756,7 +774,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
         "isNull", "throw", "abort", "baseNameOf", "dirOf",
         "seq", "deepSeq", "tryEval", "match", "isFloat",
-        "split", "fromJSON",
+        "split", "fromJSON", "zipAttrsWith",
         "partition", "groupBy",
         "getAttr", "catAttrs", "intersectAttrs", "functionArgs",
         "add", "sub", "mul", "div", "lessThan", "bitAnd", "bitOr", "bitXor",
