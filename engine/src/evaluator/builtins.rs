@@ -524,13 +524,21 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
         "substring" => {
             if args.len() >= 3 {
                 if let (Value::Int(start), Value::Int(len), Value::Str(s)) = (&args[0], &args[1], &args[2]) {
-                    let st = (*start).max(0) as usize;
-                    let l = (*len).max(0) as usize;
+                    // Nix rejects a negative start, and treats a negative
+                    // length as "to the end of the string".
+                    if *start < 0 {
+                        return Err("negative start position in 'substring'".to_string());
+                    }
+                    let st = *start as usize;
                     let chars: Vec<char> = s.chars().collect();
-                    if st >= chars.len() {
+                    if st >= chars.len() || *len == 0 {
                         Ok(Value::Str("".to_string()))
                     } else {
-                        let end = (st + l).min(chars.len());
+                        let end = if *len < 0 {
+                            chars.len()
+                        } else {
+                            st.saturating_add(*len as usize).min(chars.len())
+                        };
                         let sub: String = chars[st..end].iter().collect();
                         Ok(Value::Str(sub))
                     }
