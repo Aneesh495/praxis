@@ -1172,3 +1172,26 @@ fn test_eval_unknown_string_escapes() {
         }
     }
 }
+
+// Escapes inside indented strings: ''\n, ''\r, ''\t and ''\x.
+// Expected values are from nix-instantiate --eval --strict (Nix 2.26.3).
+#[test]
+fn test_eval_indented_string_escapes() {
+    let cases = [
+        (r#"''a''\nb''"#, r#""a\nb""#),
+        (r#"''a''\tb''"#, r#""a\tb""#),
+        (r#"''a''\rb''"#, r#""a\rb""#),
+        (r#"''x''\\y''"#, r#""x\\y""#),
+        (r#"''x''\qy''"#, r#""xqy""#),
+        (r#"''x''\'y''"#, r#""x'y""#),
+        (r#"''a'''b''$c''"#, r#""a''b$c""#),
+        (r#"builtins.stringLength ''''\n''"#, "1"),
+    ];
+    for (src, expected) in cases {
+        match eval_nix_source(src) {
+            Ok(v) => assert_eq!(v.to_string_repr(), expected, "{}", src),
+            Err(e) => panic!("{}: {}", src, e),
+        }
+    }
+    assert!(eval_nix_source(r#"''a''\"#).is_err());
+}
