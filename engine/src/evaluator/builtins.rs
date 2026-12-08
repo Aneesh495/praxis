@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use super::arith;
-use super::regex::run_match;
+use super::regex::{run_match, run_split};
 use super::value::Value;
 use crate::nix_ast::ast::Pattern;
 
@@ -33,7 +33,7 @@ pub fn builtin_arity(name: &str) -> usize {
         "map" | "filter" | "genList" | "all" | "any" | "concatMap" => 2,
         "elem" | "sort" => 2,
         "seq" | "deepSeq" => 2,
-        "match" => 2,
+        "match" | "split" => 2,
         "partition" | "groupBy" => 2,
         "getAttr" | "catAttrs" | "intersectAttrs" => 2,
         "add" | "sub" | "mul" | "div" | "lessThan" | "bitAnd" | "bitOr" | "bitXor" => 2,
@@ -675,6 +675,19 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
             }
             Ok(Value::Attrs(groups.into_iter().map(|(k, v)| (k, Value::List(v))).collect()))
         }
+        "split" => {
+            // [ before-1 [ groups-1 ] before-2 [ groups-2 ] ... after-last ]
+            let pattern = string_arg(name, &args[0])?;
+            let text = string_arg(name, &args[1])?;
+            let (parts, rest) = run_split(pattern, text).map_err(|e| format!("builtins.split: {}", e))?;
+            let mut out = Vec::with_capacity(parts.len() * 2 + 1);
+            for (before, groups) in parts {
+                out.push(Value::Str(before));
+                out.push(Value::List(groups.into_iter().map(|g| g.map_or(Value::Null, Value::Str)).collect()));
+            }
+            out.push(Value::Str(rest));
+            Ok(Value::List(out))
+        }
         "isNull" => Ok(Value::Bool(matches!(args.first(), Some(Value::Null)))),
         "throw" => {
             let msg = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.throw: {}", e))?;
@@ -731,6 +744,7 @@ pub fn make_builtins_set() -> BTreeMap<String, Value> {
         "listToAttrs", "mapAttrs", "removeAttrs", "import", "genericClosure", "replaceStrings", "toJSON",
         "isNull", "throw", "abort", "baseNameOf", "dirOf",
         "seq", "deepSeq", "tryEval", "match", "isFloat",
+        "split",
         "partition", "groupBy",
         "getAttr", "catAttrs", "intersectAttrs", "functionArgs",
         "add", "sub", "mul", "div", "lessThan", "bitAnd", "bitOr", "bitXor",
