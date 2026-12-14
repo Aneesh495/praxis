@@ -1,0 +1,22 @@
+name: Verify Praxis
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run the real verification entry point with an external Cargo target
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/praxis-target
+        run: bash test.sh

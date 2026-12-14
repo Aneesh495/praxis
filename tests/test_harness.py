@@ -5,6 +5,7 @@ Executes all Rust engine unit/integration tests, pure-Nix test suites,
 CLI commands, simulation scenarios, and em-dash zero-tolerance audits.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -12,7 +13,6 @@ import time
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ENGINE_DIR = os.path.join(ROOT_DIR, "engine")
-PRAXIS_BIN = os.path.join(ENGINE_DIR, "target", "release", "praxis")
 
 
 def run_cmd(cmd: list[str], cwd: str = ROOT_DIR) -> tuple[int, str, str]:
@@ -41,22 +41,32 @@ def main() -> int:
         failures += 1
     log_suite("Em Dash Zero-Tolerance Audit", passed, time.time() - start)
 
-    # 2. Build Engine Release Binary
+    # 2. Build Engine Release Binary and use Cargo's actual artifact path.
     start = time.time()
-    rc, stdout, stderr = run_cmd(["cargo", "build", "--release"], cwd=ENGINE_DIR)
-    passed = (rc == 0 and os.path.exists(PRAXIS_BIN))
-    if not passed:
-        failures += 1
-        print(f"Engine compilation failed: {stderr}")
+    rc, stdout, stderr = run_cmd(
+        ["cargo", "build", "--locked", "--release", "--message-format=json-render-diagnostics"],
+        cwd=ENGINE_DIR,
+    )
+    executable = None
+    for line in stdout.splitlines():
+        artifact = json.loads(line)
+        target = artifact.get("target", {})
+        if (
+            artifact.get("reason") == "compiler-artifact"
+            and target.get("name") == "praxis"
+            and "bin" in target.get("kind", [])
+        ):
+            executable = artifact.get("executable")
+    passed = rc == 0 and executable is not None and os.path.isfile(executable)
     log_suite("Praxis Engine Compilation", passed, time.time() - start)
 
     if not passed:
-        print("\nAborting: Engine binary unavailable.")
+        print(f"Engine compilation failed or did not report an executable: {stderr}")
         return 1
 
     # 3. Rust Unit and Integration Tests
     start = time.time()
-    rc, stdout, stderr = run_cmd(["cargo", "test", "--quiet"], cwd=ENGINE_DIR)
+    rc, stdout, stderr = run_cmd(["cargo", "test", "--locked", "--quiet"], cwd=ENGINE_DIR)
     passed = (rc == 0)
     if not passed:
         failures += 1
@@ -65,7 +75,7 @@ def main() -> int:
 
     # 4. CLI Subcommand: Simulate
     start = time.time()
-    rc, stdout, stderr = run_cmd([PRAXIS_BIN, "simulate"])
+    rc, stdout, stderr = run_cmd([executable, "simulate"])
     passed = (rc == 0 and "All Deterministic Simulation Tests Passed" in stdout)
     if not passed:
         failures += 1
@@ -73,7 +83,7 @@ def main() -> int:
 
     # 5. CLI Subcommand: Build
     start = time.time()
-    rc, stdout, stderr = run_cmd([PRAXIS_BIN, "build"])
+    rc, stdout, stderr = run_cmd([executable, "build"])
     passed = (rc == 0 and "Artifact Synthesis Complete" in stdout)
     if not passed:
         failures += 1
@@ -81,7 +91,7 @@ def main() -> int:
 
     # 6. CLI Subcommand: Graph
     start = time.time()
-    rc, stdout, stderr = run_cmd([PRAXIS_BIN, "graph"])
+    rc, stdout, stderr = run_cmd([executable, "graph"])
     passed = (rc == 0 and "PRAXIS BOOT & SERVICE TOPOLOGY DAG" in stdout)
     if not passed:
         failures += 1
@@ -89,7 +99,7 @@ def main() -> int:
 
     # 7. CLI Subcommand: Dashboard
     start = time.time()
-    rc, stdout, stderr = run_cmd([PRAXIS_BIN, "dashboard"])
+    rc, stdout, stderr = run_cmd([executable, "dashboard"])
     passed = (rc == 0 and "PRAXIS CLUSTER CONTROL PLANE" in stdout)
     if not passed:
         failures += 1
@@ -106,7 +116,7 @@ def main() -> int:
 
     for test_name, expr, expected in nix_eval_tests:
         start = time.time()
-        rc, stdout, stderr = run_cmd([PRAXIS_BIN, "eval", expr])
+        rc, stdout, stderr = run_cmd([executable, "eval", expr])
         out = stdout.strip()
         passed = (rc == 0 and out == expected)
         if not passed:
@@ -116,7 +126,7 @@ def main() -> int:
 
     # 9. Static AST Linter
     start = time.time()
-    rc, stdout, stderr = run_cmd([PRAXIS_BIN, "lint", "flake.nix"])
+    rc, stdout, stderr = run_cmd([executable, "lint", "flake.nix"])
     passed = (rc == 0)
     if not passed:
         failures += 1
