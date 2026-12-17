@@ -48,9 +48,24 @@ def main() -> int:
         cwd=ENGINE_DIR,
     )
     executable = None
+    diagnostics = []
     for line in stdout.splitlines():
-        artifact = json.loads(line)
+        try:
+            artifact = json.loads(line)
+        except json.JSONDecodeError:
+            # Cargo wrappers can leave human progress lines in stdout.
+            continue
+        if not isinstance(artifact, dict):
+            continue
+        if artifact.get("reason") == "compiler-message":
+            message = artifact.get("message", {})
+            if isinstance(message, dict):
+                rendered = message.get("rendered") or message.get("message")
+                if isinstance(rendered, str):
+                    diagnostics.append(rendered.rstrip())
         target = artifact.get("target", {})
+        if not isinstance(target, dict):
+            continue
         if (
             artifact.get("reason") == "compiler-artifact"
             and target.get("name") == "praxis"
@@ -61,7 +76,11 @@ def main() -> int:
     log_suite("Praxis Engine Compilation", passed, time.time() - start)
 
     if not passed:
-        print(f"Engine compilation failed or did not report an executable: {stderr}")
+        print("Engine compilation failed or did not report an executable.")
+        for diagnostic in diagnostics:
+            print(diagnostic)
+        if stderr:
+            print(stderr)
         return 1
 
     # 3. Rust Unit and Integration Tests
