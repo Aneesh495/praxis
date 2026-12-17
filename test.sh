@@ -9,4 +9,5 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${SCRIPT_DIR}"
 
 echo "[Praxis] Starting comprehensive verification suite..."
+python3 tests/test_cargo_receipt.py
 python3 tests/test_harness.py
