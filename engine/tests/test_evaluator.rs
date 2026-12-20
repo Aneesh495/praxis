@@ -1385,3 +1385,16 @@ fn test_lexer_ascii_only_identifiers_and_numbers() {
         }
     }
 }
+
+#[test]
+fn test_to_string_coerces_set_output_or_conversion_hook() {
+    for (source, expected) in [
+        (r#"toString { outPath = "/result"; unused = throw "do not force"; }"#, r#""/result""#),
+        (r#"toString { outPath = throw "lower precedence"; value = 41; __toString = self: toString (self.value + 1); }"#, r#""42""#),
+        (r#"toString [ { outPath = "/a"; } { outPath = "/b"; } ]"#, r#""/a /b""#),
+    ] {
+        let result = eval_nix_source(source).unwrap_or_else(|err| panic!("{source}: {err}"));
+        assert_eq!(result.to_string_repr(), expected, "{source}");
+    }
+    assert!(eval_nix_source(r#"toString { outPath = "/a"; __toString = false; }"#).is_err());
+}

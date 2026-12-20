@@ -116,8 +116,8 @@ fn bool_result(name: &str, val: Value) -> Result<bool, String> {
 }
 
 /// Nix `toString` coercion: lists are space-separated, `true` is "1",
-/// `false` and `null` are "", and sets/functions cannot be coerced.
-fn coerce_to_string(val: &Value, force: Force) -> Result<String, String> {
+/// `false` and `null` are "", and sets opt in through __toString or outPath.
+fn coerce_to_string(val: &Value, force: Force, apply: Apply) -> Result<String, String> {
     match force(val)? {
         Value::Str(s) => Ok(s),
         Value::Int(n) => Ok(n.to_string()),
@@ -128,9 +128,19 @@ fn coerce_to_string(val: &Value, force: Force) -> Result<String, String> {
         Value::List(items) => {
             let parts = items
                 .iter()
-                .map(|item| coerce_to_string(item, force))
+                .map(|item| coerce_to_string(item, force, apply))
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(parts.join(" "))
+        }
+        Value::Attrs(attrs) => {
+            if let Some(hook) = attrs.get("__toString").cloned() {
+                let converted = apply(&force(&hook)?, Value::Attrs(attrs))?;
+                coerce_to_string(&converted, force, apply)
+            } else if let Some(path) = attrs.get("outPath") {
+                coerce_to_string(path, force, apply)
+            } else {
+                Err("cannot coerce set to a string".to_string())
+            }
         }
         other => Err(format!("cannot coerce {} to a string", other.type_of())),
     }
@@ -819,15 +829,15 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
         }
         "isNull" => Ok(Value::Bool(matches!(args.first(), Some(Value::Null)))),
         "throw" => {
-            let msg = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.throw: {}", e))?;
+            let msg = coerce_to_string(&args[0], force, apply).map_err(|e| format!("builtins.throw: {}", e))?;
             Err(format!("{}{}", THROW_PREFIX, msg))
         }
         "abort" => {
-            let msg = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.abort: {}", e))?;
+            let msg = coerce_to_string(&args[0], force, apply).map_err(|e| format!("builtins.abort: {}", e))?;
             Err(format!("evaluation aborted with the following error message: '{}'", msg))
         }
         "baseNameOf" => {
-            let s = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.baseNameOf: {}", e))?;
+            let s = coerce_to_string(&args[0], force, apply).map_err(|e| format!("builtins.baseNameOf: {}", e))?;
             let trimmed = s.strip_suffix('/').unwrap_or(&s);
             Ok(Value::Str(match trimmed.rfind('/') {
                 Some(pos) => trimmed[pos + 1..].to_string(),
@@ -835,7 +845,7 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
             }))
         }
         "dirOf" => {
-            let s = coerce_to_string(&args[0], force).map_err(|e| format!("builtins.dirOf: {}", e))?;
+            let s = coerce_to_string(&args[0], force, apply).map_err(|e| format!("builtins.dirOf: {}", e))?;
             Ok(Value::Str(match s.rfind('/') {
                 Some(0) => "/".to_string(),
                 Some(pos) => s[..pos].to_string(),
@@ -851,7 +861,7 @@ pub fn call_builtin(name: &str, args: &[Value], force: Force, apply: Apply) -> R
         }
         "toString" => {
             if let Some(val) = args.first() {
-                coerce_to_string(val, force)
+                coerce_to_string(val, force, apply)
                     .map(Value::Str)
                     .map_err(|e| format!("builtins.toString: {}", e))
             } else {
