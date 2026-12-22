@@ -66,12 +66,17 @@ def main() -> int:
         target = artifact.get("target", {})
         if not isinstance(target, dict):
             continue
+        kind = target.get("kind")
+        candidate = artifact.get("executable")
         if (
             artifact.get("reason") == "compiler-artifact"
             and target.get("name") == "praxis"
-            and "bin" in target.get("kind", [])
+            and isinstance(kind, list)
+            and "bin" in kind
+            and isinstance(candidate, str)
+            and candidate
         ):
-            executable = artifact.get("executable")
+            executable = candidate
     passed = rc == 0 and executable is not None and os.path.isfile(executable)
     log_suite("Praxis Engine Compilation", passed, time.time() - start)
 

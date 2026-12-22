@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CargoReceiptTest(unittest.TestCase):
-    def run_harness(self, build_succeeds):
+    def run_harness(self, build_succeeds, noisy_receipt=False):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             binary = root / "praxis"
@@ -41,13 +41,21 @@ class CargoReceiptTest(unittest.TestCase):
                 "reason": "compiler-message",
                 "message": {"level": "error", "rendered": "error: fake source failed to compile\n"},
             }
+            noise = []
+            if noisy_receipt:
+                noise = [
+                    {**artifact, "target": {"name": "praxis", "kind": None}},
+                    {**artifact, "executable": True},
+                    {**artifact, "executable": 1.25},
+                ]
             cargo.write_text(
                 "#!" + sys.executable + "\n"
                 "import sys\n"
                 "if sys.argv[1] == 'build':\n"
                 "    print('wrapper build banner')\n"
                 f"    print({json.dumps(json.dumps(artifact if build_succeeds else problem))})\n"
-                f"    sys.exit({0 if build_succeeds else 9})\n",
+                + "".join(f"    print({json.dumps(json.dumps(record))})\n" for record in noise)
+                + f"    sys.exit({0 if build_succeeds else 9})\n",
                 encoding="utf-8",
             )
             cargo.chmod(0o755)
@@ -59,6 +67,10 @@ class CargoReceiptTest(unittest.TestCase):
 
     def test_non_json_wrapper_output_does_not_hide_successful_build(self):
         result = self.run_harness(True)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_malformed_receipts_do_not_override_the_real_binary(self):
+        result = self.run_harness(True, noisy_receipt=True)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
     def test_failed_build_preserves_its_compiler_diagnostic(self):
