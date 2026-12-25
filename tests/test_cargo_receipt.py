@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CargoReceiptTest(unittest.TestCase):
-    def run_harness(self, build_succeeds, noisy_receipt=False):
+    def run_harness(self, build_succeeds, noisy_receipt=False, path_noise=False, ambiguous=False):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             binary = root / "praxis"
@@ -48,6 +48,14 @@ class CargoReceiptTest(unittest.TestCase):
                     {**artifact, "executable": True},
                     {**artifact, "executable": 1.25},
                 ]
+            if path_noise:
+                noise.extend([{**artifact, "executable": str(root / "missing")},
+                              {**artifact, "executable": str(root)}])
+            if ambiguous:
+                second = root / "another-praxis"
+                second.write_text(binary.read_text(encoding="utf-8"), encoding="utf-8")
+                second.chmod(0o755)
+                noise.append({**artifact, "executable": str(second)})
             cargo.write_text(
                 "#!" + sys.executable + "\n"
                 "import sys\n"
@@ -72,6 +80,16 @@ class CargoReceiptTest(unittest.TestCase):
     def test_malformed_receipts_do_not_override_the_real_binary(self):
         result = self.run_harness(True, noisy_receipt=True)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_missing_or_directory_artifact_does_not_replace_valid_binary(self):
+        result = self.run_harness(True, path_noise=True)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+
+    def test_ambiguous_executable_receipts_fail_before_cli_checks(self):
+        result = self.run_harness(True, ambiguous=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("multiple distinct executable", result.stdout)
+        self.assertNotIn("Deterministic Cluster Simulator", result.stdout)
 
     def test_failed_build_preserves_its_compiler_diagnostic(self):
         result = self.run_harness(False)

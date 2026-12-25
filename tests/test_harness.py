@@ -47,7 +47,7 @@ def main() -> int:
         ["cargo", "build", "--locked", "--release", "--message-format=json-render-diagnostics"],
         cwd=ENGINE_DIR,
     )
-    executable = None
+    executables = set()
     diagnostics = []
     for line in stdout.splitlines():
         try:
@@ -76,12 +76,17 @@ def main() -> int:
             and isinstance(candidate, str)
             and candidate
         ):
-            executable = candidate
-    passed = rc == 0 and executable is not None and os.path.isfile(executable)
+            resolved = os.path.realpath(os.path.join(ENGINE_DIR, candidate))
+            if os.path.isfile(resolved) and os.access(resolved, os.X_OK):
+                executables.add(resolved)
+    executable = next(iter(executables)) if len(executables) == 1 else None
+    passed = rc == 0 and executable is not None
     log_suite("Praxis Engine Compilation", passed, time.time() - start)
 
     if not passed:
         print("Engine compilation failed or did not report an executable.")
+        if len(executables) > 1:
+            print("Cargo reported multiple distinct executable artifacts.")
         for diagnostic in diagnostics:
             print(diagnostic)
         if stderr:
